@@ -135,10 +135,50 @@ class Values(unittest.TestCase):
         with self.assertRaises(cargo_rattle._StNoValues):
             self.types.values("f64")
 
+    def test_result_payloads_use_only_numbers_that_fit_the_arm(self):
+        types = cargo_rattle._StTypes({}, [1, 250, 300])
+        values = types.values("Result<i8, u8>")
+        self.assertIn(("Err", 250), values)
+        self.assertNotIn(("Ok", 250), values)
+        self.assertNotIn(("Err", 300), values)
+        self.assertEqual(types.values("i8")[:3], [0, 1, -1])
+        self.assertIn(("Err", True), types.values("Result<i8, bool>"))
+
+    def test_the_numbers_that_a_contract_is_tried_with(self):
+        source = """pub const LIMIT: u8 = 73;
+const MOST: usize = 0x1_0;
+const NAME: &str = "7";
+const TWICE: u8 = 2 * 73;
+const MASK: u8 = 0x_f_;
+// const LIMIT: u8 = 17;
+/* const LIMIT: u8 = 29; */
+const EXAMPLE: &str = r#"const LIMIT: u8 = 37;"#;
+mod nested { pub const SIZE: usize = super::MOST; }
+// const SIZE: usize = super::LIMIT;
+pub fn f(x: u32) -> u8
+    requires { x ≢ 1_000 }
+    requires { x < 0x1_00 }
+    requires { x ≡ types.LIMIT }
+    ensures { result ≡ 1 }
+{ 1 }
+"""
+        [f], _ = cargo_rattle._st_functions(source, Path("lib.rt"))
+        constants, aliases = {}, {}
+        cargo_rattle._st_constants(source, cargo_rattle._st_read(source), constants, aliases)
+        self.assertEqual(constants, {"LIMIT": 73, "MOST": 16, "MASK": 15})
+        self.assertEqual(aliases, {"SIZE": "MOST"})
+        types = cargo_rattle._StTypes({}, [], constants).for_function(f)
+        self.assertEqual(types.numbers, [1000, 256, 73, 1])
+        self.assertIn((73,), types.product([types.values("u32")], most=60))
+
+    def test_the_numbers_come_before_their_neighbours(self):
+        types = cargo_rattle._StTypes({}, [10, 20, 30, 40, 50, 60])
+        self.assertEqual(types.values("u8"), [0, 1, 2, 10, 20, 30, 40, 50, 60, 9])
+
     def test_bounded_search_matches_the_ranked_product(self):
         for lengths in ((), (2, 0), (1,), (2, 1, 4, 3, 1), (3, 2, 3, 3, 3), (7, 1, 2)):
             domains = [range(n) for n in lengths]
-            ranked = sorted(itertools.product(*(d[:6] for d in domains)),
+            ranked = sorted(itertools.product(*(d[:10] for d in domains)),
                             key=lambda t: (max(t, default=0), sum(t), t))
             for limit in (0, 1, 12, 60, 200):
                 with self.subTest(lengths=lengths, limit=limit):
@@ -299,6 +339,29 @@ class Verdicts(unittest.TestCase):
             return cargo_rattle._st_one_crate(job, "c", functions, cargo_rattle._StTypes({}, []))
 
     CANARY = "strength_canary_det"
+
+    def test_each_contract_is_tried_with_its_own_numbers(self):
+        source = """#![targets("x86_64-linux")]
+pub fn codes(x: u8) -> u8
+    ensures { x < 10 → x < 20 → x < 30 → x < 40 → x < 50 → x < 60 → result ≡ 0 }
+{ 0 }
+pub fn first(x: u8) -> u8
+    requires { x ≡ 73 }
+    ensures { 40 ≤ result }
+    ensures { result ≤ 41 }
+{ 40 }
+pub fn second(x: u8) -> u8
+    requires { x ≡ 90 }
+    ensures { result ≤ 1 }
+{ 0 }
+"""
+        with self.subTest("a counterexample"):
+            found = {v.f.name: v for v in self.ask(fake_checker(refused=("_det", "_no")), source)}
+            self.assertEqual({n: (v.verdict, v.witness and v.witness[0]) for n, v in found.items() if n != "codes"},
+                             {"first": ("loose", (73,)), "second": ("loose", (90,))})
+        with self.subTest("an input for `fixed`"):
+            found = {v.f.name: v.verdict for v in self.ask(fake_checker(refused=("canary_det", "_no")), source)}
+            self.assertEqual(found, {"codes": "fixed", "first": "fixed", "second": "fixed"})
 
     def test_a_refused_det_without_a_checked_counterexample_is_open(self):
         [v] = self.ask(fake_checker(refused=(self.CANARY, "_det", "_no", "_w")))
@@ -558,6 +621,18 @@ pub fn missing_ok(status: &Result<u8, u8>) -> u8
 { 1 }
 
 #[total]
+pub fn accept(status: Result<u8, u8>) -> u8
+    requires { status ≡ Ok 73 }
+    ensures { result ≤ 1 }
+{ 0 }
+
+#[total]
+pub fn retry(status: &Result<u8, i16>) -> u8
+    requires { status.now ≡ Err (pos 90) }
+    ensures { result ≤ 1 }
+{ 1 }
+
+#[total]
 pub fn ack(status: Result<(), u8>) -> u8
     requires { status ≡ Ok tt }
     ensures { result ≤ 1 }
@@ -583,10 +658,63 @@ pub fn impossible(status: Result<u8, u8>) -> u8
             found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
             self.assertEqual({f: e["verdict"] for f, e in found.items()},
                              {"missing_error": "loose", "missing_ok": "loose", "ack": "loose",
-                              "fixed": "fixed", "impossible": "open"}, found)
-            for name, status in (("missing_error", "Err(1)"), ("missing_ok", "Ok(2)"), ("ack", "Ok(())")):
+                              "accept": "loose", "retry": "loose", "fixed": "fixed", "impossible": "open"}, found)
+            for name, status in (("missing_error", "Err(1)"), ("missing_ok", "Ok(2)"), ("ack", "Ok(())"),
+                                 ("accept", "Ok(73)"), ("retry", "Err(90)")):
                 w = found[name]["witness"]
                 self.assertEqual(w["inputs"], "status = " + status)
+                self.assertEqual({w["first"], w["second"]}, {"result = 0", "result = 1"})
+            self.assertIsNone(found["impossible"]["witness"])
+
+    def test_an_unrelated_contract_cannot_crowd_out_the_only_legal_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "src").mkdir()
+            shutil.copy(CASES / "Rattle.json", package)
+            shutil.copytree(CASES / "proofs", package / "proofs")
+            (package / "src/lib.rt").write_text('''#![targets("x86_64-linux")]
+
+#[total]
+pub fn codes() -> [u8; 6]
+    ensures { result ≡ [ 10, 20, 30, 40, 50, 60 ] }
+{ [10, 20, 30, 40, 50, 60] }
+
+#[total]
+pub fn first(status: Option<u8>) -> u8
+    requires { status ≡ Some 73 }
+    ensures { result ≤ 1 }
+{ 0 }
+
+#[total]
+pub fn second(status: Option<u8>) -> u8
+    requires { status ≡ Some 90 }
+    ensures { result ≤ 1 }
+{ 1 }
+
+#[total]
+pub fn exact(x: u8) -> u8
+    requires { x ≡ 86 }
+    ensures { result ≡ x }
+{ x }
+
+#[total]
+pub fn impossible(x: u8) -> u8
+    requires { x ≡ 86 }
+    requires { x ≡ 87 }
+    ensures { result ≡ x }
+{ x }
+''', encoding="utf-8")
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--deny-loose", "--message-format", "json",
+                                  "--compiler", real_compiler(), "--function", "first", "--function", "second",
+                                  "--function", "exact", "--function", "impossible"], cwd=package, capture_output=True,
+                                 text=True, encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 101, run.stderr or run.stdout)
+            found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
+            self.assertEqual({f: e["verdict"] for f, e in found.items()},
+                             {"first": "loose", "second": "loose", "exact": "fixed", "impossible": "open"}, found)
+            for name, n in (("first", 73), ("second", 90)):
+                w = found[name]["witness"]
+                self.assertEqual(w["inputs"], "status = Some(%d)" % n)
                 self.assertEqual({w["first"], w["second"]}, {"result = 0", "result = 1"})
             self.assertIsNone(found["impossible"]["witness"])
 

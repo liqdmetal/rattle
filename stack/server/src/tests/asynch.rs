@@ -573,7 +573,7 @@ fn a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused() {
     let server = up(switching(), config(LONG));
     let mut stream = connect(server.address);
     stream.write_all(b"GET /up HTTP/1.1\r\nHost: h\r\n\r\nearly ").unwrap();
-    assert_eq!(read_head(&mut stream), "HTTP/1.1 101 \r\nUpgrade: upper\r\n\r\n");
+    assert_eq!(read_head(&mut stream), "HTTP/1.1 101 Switching Protocols\r\nUpgrade: upper\r\n\r\n");
     let mut early = [0u8; 6];
     stream.read_exact(&mut early).unwrap();
     assert_eq!(&early, b"EARLY ");
@@ -840,7 +840,13 @@ fn a_loop_that_gives_up_leaves_the_others_serving_and_its_error_comes_when_none_
         let out = ask(address, b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
         assert_eq!(status(&out), "200", "{out}");
     }
-    assert!(!served.is_finished(), "one loop that gave up ended serve_async");
+    // The other loop is answering, so both are started. Only when the thread of the one that gave up is over has it
+    // told everyone: what is left is that loop and the four workers.
+    while stopper.async_threads() > 5 {
+        assert!(Instant::now() < until, "the loop that gave up did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(stopper.0.state().accepting, "one loop that gave up ended serve_async");
     stopper.stop(LONG);
     assert_eq!(served.join().unwrap().unwrap_err().to_string(), "no file descriptors left");
 }

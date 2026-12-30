@@ -216,6 +216,7 @@ def main(words):
         # The seed stays outside what shrink may remove: a long comparison must not lose the compiler it started from.
         seed = store.folder / "compare-seed"
         shutil.copyfile(given.file.path, seed)
+        os.chmod(seed, 0o755)  # copyfile leaves the mode behind, and the seed is run.
         given.file = File(str(seed), given.file.sha)
         if not options.commits:
             report.state("this checkout", tool.ROOT, store, given, levels, options.jobs)

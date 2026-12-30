@@ -44,11 +44,14 @@ class Release(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
 
-    def release(self, compiler_commit, holds="", **env):
-        compiler = self.root / "rattle" / "build" / "rattle"
+    def release(self, compiler_commit, holds="", compiler=None, **env):
+        compiler = compiler or (self.root / "rattle" / "build" / "rattle")
+        compiler.parent.mkdir(parents=True, exist_ok=True)
         compiler.write_text(f"#!/bin/sh\necho 'rattle 0.0.0 (commit {compiler_commit}, target x86_64-unknown-linux-gnu)'\n{holds}")
         compiler.chmod(0o755)
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "ROUNDS": "1"} | env
+        if compiler != self.root / "rattle" / "build" / "rattle":
+            env["RATTLE"] = str(compiler)
         return subprocess.run(["bash", str(self.root / "rattle/bootstrap/release.sh"), "--out", str(self.out)], env=env, capture_output=True, text=True)
 
     def info(self):
@@ -102,6 +105,34 @@ class Release(unittest.TestCase):
         done = self.release(self.commit, holds="# AnTT's development image\n")
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("AnTT's development image", done.stderr)
+        self.assertEqual(list(self.out.glob("*")), [])
+
+    def test_the_image_cache_switch_is_refused(self):
+        done = self.release(self.commit, RATTLE_IMAGE_CACHE="1")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("RATTLE_IMAGE_CACHE", done.stderr)
+        self.assertEqual(list(self.out.glob("*")), [])
+
+    def test_a_kept_image_trace_is_refused_even_without_the_switch(self):
+        # bootstrap.sh leaves build/rattle.kept-image when RATTLE_IMAGE_CACHE was set; release.sh refuses
+        # while it is there, whatever this shell's environment says — a release never carries a kept image.
+        trace = self.root / "rattle" / "build" / "rattle.kept-image"
+        trace.parent.mkdir(parents=True, exist_ok=True)
+        trace.write_text("")
+        done = self.release(self.commit)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("build/rattle.kept-image", done.stderr)
+        self.assertEqual(list(self.out.glob("*")), [])
+
+    def test_a_kept_image_trace_beside_a_compiler_from_another_checkout_is_refused(self):
+        # RATTLE can name a compiler of another checkout; the trace that matters is the one beside that
+        # file, and a release takes the image of the compiler it is given, not of this tree's build folder.
+        other = self.root / "other-checkout" / "build" / "rattle"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        (other.parent / "rattle.kept-image").write_text("")
+        done = self.release(self.commit, compiler=other)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("rattle.kept-image", done.stderr)
         self.assertEqual(list(self.out.glob("*")), [])
 
     def test_a_commit_that_was_only_named_is_not_said_to_have_no_patch(self):

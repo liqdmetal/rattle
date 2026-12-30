@@ -333,6 +333,12 @@ def explain_os_error(error):
     if isinstance(error, PermissionError) and os.name == "nt" and path.lower().endswith(".exe"):
         return ("cannot write %s: permission denied. If the program is still running, stop it and run "
                 "the command again" % full)  # Windows lets nobody remove a program that runs
+    if error.errno == errno.EROFS:
+        return ("cannot write %s: that disk is read-only (a mounted image can be, and on a Mac the folder / is). Use a "
+                "folder on another disk; a build can also write to one with --target-dir" % (full if path else "here"))
+    reading = os.R_OK | (os.X_OK if os.path.isdir(full) else 0)
+    if isinstance(error, PermissionError) and os.path.exists(full) and not os.access(full, reading):
+        return "cannot open %s: permission denied. Change its permissions" % (full if path else "here")
     if isinstance(error, PermissionError):
         return ("cannot write %s: permission denied. The folder or file is read-only or locked (a folder of "
                 "OneDrive, a virus scanner or another program can do this). Use a folder that you may write "
@@ -555,12 +561,33 @@ def _ignored_by_git(folder):
     return set(os.fsdecode(done.stdout).split("\0")) - {""} if done.returncode == 0 else set()
 
 
+def _refuse_unreadable(path):
+    """Stop at a folder that may not be read: `rglob` leaves out what is in it, without a word."""
+    if not os.path.isdir(path):
+        return
+    try:
+        with os.scandir(path):
+            readable = os.access(path, os.X_OK)
+    except PermissionError:
+        readable = False
+    if not readable:
+        die("cannot read %s: permission denied. Change its permissions" % os.path.abspath(path))
+
+
+def _packed_bytes(path):
+    try:
+        return path.read_bytes()
+    except PermissionError:
+        die("cannot read %s: permission denied. Change its permissions" % os.path.abspath(path))
+
+
 def pack_folder(folder):
     """Make NAME-VERSION.zip in the current folder from a package folder.
     Returns (archive path, manifest, whether the manifest was synthesised)."""
     folder = Path(folder or ".")
     if not folder.is_dir():
         die("%s is not a folder" % folder)
+    _refuse_unreadable(folder)
     manifest, synth = package_manifest(folder)
     name = manifest.get("name")
     version = manifest.get("version")
@@ -595,6 +622,9 @@ def pack_folder(folder):
     members = []
     whole = folder.resolve()
     for path in folder.rglob("*"):
+        rel = path.relative_to(folder)
+        if rel.parts[0] != "target" and not holds_git(rel) and not is_link(path):
+            _refuse_unreadable(path)
         if _skip(path, folder):
             continue
         # Checked before anything is read: what a link leads to would be published with the package.
@@ -627,11 +657,13 @@ def pack_folder(folder):
                   len(hidden), "" if len(hidden) == 1 else "s", ", ".join(q(rel, 100) for rel in hidden[:5]),
                   ", ..." if len(hidden) > 5 else "", "it" if len(hidden) == 1 else "them"), file=sys.stderr)
 
+    # The manifest at the root of the one top folder, where the build reads it. All is read before the archive is
+    # touched: a file that can't be read leaves an earlier archive as it was.
+    contents = ([(MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))]
+                + [(rel, _packed_bytes(path)) for rel, path in members])
     write_plain(out, b"")  # not through a link that has the archive's name
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
-        # The manifest at the root of the one top folder, where the build reads it.
-        for entry, data in ([(MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))]
-                            + [(rel, path.read_bytes()) for rel, path in members]):
+        for entry, data in contents:
             info = zipfile.ZipInfo(top + "/" + entry, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_STORED
             info.external_attr = 0o644 << 16
@@ -15903,10 +15935,13 @@ _FILL_PENDING = "target/fill-pending"  # a line with the process id, then a line
 
 
 @contextlib.contextmanager
-def _stop_unwinds():
+def _stop_unwinds(once=False):
     """SIGTERM and SIGHUP stop as Ctrl+C does, so the `finally` that puts proofs/ back runs. A signal that
-    somebody has set to be ignored (`nohup`) stays so."""
+    somebody has set to be ignored (`nohup`) stays so. With ONCE the first is the only one that counts: the system and
+    the shell each send a SIGHUP when a terminal is closed."""
     def stop(*_):
+        for number in was if once else ():
+            signal.signal(number, signal.SIG_IGN)
         raise KeyboardInterrupt
 
     was = {}
@@ -15926,7 +15961,7 @@ def _stop_unwinds():
 
 @contextlib.contextmanager
 def _not_to_be_stopped():
-    """While proofs/ is put back, a second Ctrl+C or SIGTERM does not leave it half done."""
+    """While proofs/ is put back, or programs are ended, a second Ctrl+C or SIGTERM does not leave it half done."""
     was = {}
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         number = getattr(signal, name, None)
@@ -16141,6 +16176,25 @@ def exit_text(code):
     return "exit status: %d" % code
 
 
+@contextlib.contextmanager
+def _passed_on_to(proc):
+    """A `kill` of this process reaches it alone: SIGTERM and SIGHUP go on to PROC, which decides what to do. A signal
+    that somebody has set to be ignored (`nohup`) stays so."""
+    was = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+            try:
+                was[number] = signal.signal(number, lambda got, _: proc.send_signal(got))
+            except ValueError:  # not the main thread
+                pass
+    try:
+        yield
+    finally:
+        for number, handler in was.items():
+            signal.signal(number, handler)
+
+
 def cmd_run(args):
     job, programs = run_build(args, "run")
     program = programs[0]
@@ -16154,12 +16208,13 @@ def cmd_run(args):
                 "shorter folder, such as C:\\work, or name a short one with --target-dir"
                 % (program, len(str(program))))
         die("could not start %s: %s" % (program, e))
-    while True:
-        try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
-            code = proc.wait()
-            break
-        except KeyboardInterrupt:
-            continue
+    with _passed_on_to(proc):
+        while True:
+            try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
+                code = proc.wait()
+                break
+            except KeyboardInterrupt:
+                continue
     if code != 0:
         print("error: process didn't exit successfully: `%s` (%s)" % (shown, exit_text(code)),
               file=sys.stderr)
@@ -16663,19 +16718,48 @@ def _st_constructors(functions):
 _ST_MOST_FIELDS = 32  # of a struct that `strength` makes values of
 
 
-def _st_numbers(f):
+_ST_NUMBER = r"0x_{0,40}[\da-fA-F][\da-fA-F_]{0,40}|\d[\d_]{0,50}"
+_ST_CONST = re.compile(r"const\s+(\w+)\s*:\s*[iu]\w+\s*=\s*(%s)\s*;" % _ST_NUMBER)
+_ST_ALIAS = re.compile(r"const\s+(\w+)\s*:\s*usize\s*=\s*(?:\w+::)+(\w+)\s*;")
+
+
+def _st_number(text):
+    return int(text.replace("_", ""), 16 if text.startswith("0x") else 10)
+
+
+def _st_constants(text, items, consts, aliases):
+    """`consts` gets {name: value} of the constants that are written as a plain number, and `aliases` {name: the other
+    one's name} of those that name another. ITEMS are the file's, so a comment or a string has none."""
+    for it in items:
+        if it.group("{"):
+            _st_constants(text, it.items, consts, aliases)
+        elif it.is_("const"):
+            if number := _ST_CONST.match(text, it.start):
+                consts[number[1]] = _st_number(number[2])
+            elif alias := _ST_ALIAS.match(text, it.start):
+                aliases[alias[1]] = alias[2]
+
+
+def _st_numbers(f, consts):
+    """The first six distinct numbers of this contract, not of the whole crate. CONSTS has the values of constants."""
+    numbers = []
     for _, clause in f.clauses:
-        for match in re.finditer(r"(?<![\w.^])\d{1,20}(?![\w.^])", clause):
-            yield int(match[0])
+        for match in re.finditer(r"(?<![\w.^])(?:%s)(?![\w.^])|\btypes\.(?:\w+-)*(\w+)" % _ST_NUMBER, clause):
+            n = consts.get(match[1]) if match[1] else _st_number(match[0])
+            if n is not None and n not in numbers:
+                numbers.append(n)
+                if len(numbers) == 6:
+                    return numbers
+    return numbers
 
 
 def _st_integers(kind, numbers):
     signed = kind in _ST_SINTS
     bits = (_ST_SINTS if signed else _ST_UINTS)[kind]
     low, high = (-2 ** (bits - 1), 2 ** (bits - 1) - 1) if signed else (0, 2 ** bits - 1)
-    wanted = [0, 1] + ([-1] if signed else []) + [2]
+    wanted = [0, 1] + ([-1] if signed else []) + [2] + numbers
     for n in numbers:
-        wanted += [n, n - 1, n + 1]
+        wanted += [n - 1, n + 1]
     wanted += [high, low]
     return list(dict.fromkeys(v for v in wanted if low <= v <= high))[:10]
 
@@ -16687,6 +16771,15 @@ class _StTypes:
         self.defs, self.models = defs or {}, set(models)
         self.enums, self.ctors = enums or {}, ctors or {}
         self.made = {}  # (type, depth): what `values` found, or why it found nothing
+
+    def for_function(self, f):
+        numbers = _st_numbers(f, self.consts)
+        if numbers == self.numbers:
+            return self
+        # Share the crate's definitions, but even a cached Option or struct can contain these numbers.
+        local = copy_module.copy(self)
+        local.numbers, local.made = numbers, {}
+        return local
 
     def carries(self, kind, seen=None):
         seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
@@ -16811,9 +16904,16 @@ class _StTypes:
             return [x for i, x in enumerate(out) if x not in out[:i]]
         result = re.match(r"^Result\s*<(.+)>$", kind)
         if result and len(_st_type_args(result.group(1))) == 2:
+            def payloads(tag, payload):
+                values = self.values(payload, depth + 1)
+                # The first three integers are always defaults. Give the numbers in the
+                # contract a turn, but only if they fit this arm's type.
+                if self.numbers and (payload in _ST_UINTS or payload in _ST_SINTS):
+                    values = sorted(values, key=lambda n: n not in self.numbers)
+                return [(tag, v) for v in values[:3]]
+
             ok, err = _st_type_args(result.group(1))
-            return ([("Ok", v) for v in self.values(ok, depth + 1)[:3]]
-                    + [("Err", v) for v in self.values(err, depth + 1)[:3]])
+            return payloads("Ok", ok) + payloads("Err", err)
         if kind in self.enums:
             return [("variant", kind, v) for v in self.enums[kind][:6]]
         if kind in self.ctors and (kind in self.closed or kind not in self.structs):
@@ -16862,7 +16962,7 @@ class _StTypes:
             if last >= 0:
                 i = axes[last]
                 value = indices[i] + 1
-                if value < min(len(lists[i]), 6):
+                if value < min(len(lists[i]), 10):
                     raised = indices[:i] + (value,) + indices[i + 1:]
                     heapq.heappush(pending, (max(peak, value), total + 1, raised, last))
                 if last and indices[i] == 1 and not indices[axes[last - 1]]:
@@ -17480,7 +17580,8 @@ def _st_one_crate(job, name, functions, types, examples=False):
         """[(inputs, [outcomes])] to try for one function."""
         helpers = made[f]
         kinds = [helpers.concrete(k) for _, k, _ in f.params]
-        domains = [types.values(k) for k in kinds]
+        local = types.for_function(f)
+        domains = [local.values(k) for k in kinds]
         result_kind = helpers.concrete(f.returns)
         mutable = [(i, _st_slice_elem(kinds[i])) for i, (_, _, how) in enumerate(f.params) if how == "mut"]
         shown = {}
@@ -17500,13 +17601,12 @@ def _st_one_crate(job, name, functions, types, examples=False):
         for values in inputs:
             if _st_hopeless(f, "requires", _st_env(f, values)):
                 continue
-            returns = types.values(result_kind)
+            every = local.values(result_kind)
             own = [v for v, k in zip(values, kinds) if k == result_kind]
             hints = [v for t, v in shown.items() if t.endswith(".result")
-                     and result_kind not in ("", "()") and type(v) is type(returns[0])]
-            returns = hints + [v for v in own] + returns
+                     and result_kind not in ("", "()") and type(v) is type(every[0])]
+            returns = hints + own + every
             if result_kind in _ST_UINTS or result_kind in _ST_SINTS:
-                every = types.values(result_kind)
                 returns += [v + d for v in own for d in (1, -1) if min(every) <= v + d <= max(every)]
             # Match each slice to its own input before the bounded product: a different
             # length is not an outcome and must not use up a place in the search.
@@ -17550,7 +17650,8 @@ def _st_one_crate(job, name, functions, types, examples=False):
     for f in needs_input:
         try:
             helpers = made[f]
-            domains = [types.values(helpers.concrete(k)) for _, k, _ in f.params]
+            local = types.for_function(f)
+            domains = [local.values(helpers.concrete(k)) for _, k, _ in f.params]
             asked[f] = [v for v in _StTypes.product(domains, most=200)
                         if not _st_hopeless(f, "requires", _st_env(f, v))][:8]
             for n, values in enumerate(asked[f]):
@@ -17644,9 +17745,7 @@ def _st_examples(job, name, canary, made, out, fixed_inputs):
             allowed = []
         verdict.examples = {"inputs": _st_inputs(f, values), "allowed": allowed, "excluded": None}
         trials[f] = []
-        # Numbers from unrelated functions must not crowd this contract out of the bounded search.
-        numbers = list(dict.fromkeys(_st_numbers(f)))[:6]
-        for n, x in enumerate(_st_integers(f.returns, numbers)):
+        for n, x in enumerate(_st_integers(f.returns, _st_numbers(f, make.types.consts))):
             if x in allowed:
                 continue
             yes, no = (f"strength_{f.number}_{tag}{n}" for tag in ("allow", "exclude"))
@@ -17722,18 +17821,18 @@ def _st_run(args, work):
     consts, aliases, enums = {}, {}, {}
     for name in order:
         crate = job.items[name]["crate"]
-        functions, structs, numbers, closed, own = [], {}, [], set(), {}
+        functions, structs, closed, own = [], {}, set(), {}
         for path in sorted((crate.folder / "src").rglob("*")):
             if path.suffix not in (".rt", ".rs") or not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8")
             job.pristine[name, path] = text
-            consts.update((c, int(n)) for c, n in re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(\d+)\s*;", text))
-            aliases.update(re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(?:\w+::)+(\w+)\s*;", text))
-            consts.update((c, consts[other]) for c, other in aliases.items() if other in consts)
             try:
-                _st_enums(text, found=own)
-                _st_definitions(text, defs=defs, models=models)
+                items = _st_read(text)
+                _st_constants(text, items, consts, aliases)
+                consts.update((c, consts[other]) for c, other in aliases.items() if other in consts)
+                _st_enums(text, items, found=own)
+                _st_definitions(text, items, defs=defs, models=models)
             except _StUnreadable as why:
                 die("%s: %s" % (path.relative_to(crate.folder), why))
             if name not in wanted:
@@ -17744,8 +17843,8 @@ def _st_run(args, work):
                     parts = []
                 elif parts[-1] == "mod":
                     parts = parts[:-1]
-                more, skipped = _st_functions(text, path, prefix="".join(p + "-" for p in parts))
-                _st_structs(text, found=structs, closed=closed)
+                more, skipped = _st_functions(text, path, items, prefix="".join(p + "-" for p in parts))
+                _st_structs(text, items, found=structs, closed=closed)
             except _StUnreadable as why:
                 die("%s: %s" % (path.relative_to(crate.folder), why))
             passed_over += skipped
@@ -17756,7 +17855,6 @@ def _st_run(args, work):
             functions += more
         for f in functions:
             f.number, number = number, number + 1
-            numbers.extend(_st_numbers(f))
         ctors = _st_constructors(functions)
         if args.function:
             functions = [f for f in functions if f.name in args.function or f.title in args.function]
@@ -17764,8 +17862,7 @@ def _st_run(args, work):
         for f in functions:
             if twins.count((f.prefix, f.name)) > 1:
                 f.unsupported = f.unsupported or "two functions have this name (`cfg`?): which one a call means isn't read"
-        found[name] = (functions, _StTypes(structs, list(dict.fromkeys(numbers))[:6], consts, closed, defs, models,
-                                        _st_merge_enums(enums, own), ctors))
+        found[name] = (functions, _StTypes(structs, [], consts, closed, defs, models, _st_merge_enums(enums, own), ctors))
     if args.list:
         for name, (functions, _) in found.items():
             for f in functions:
@@ -18497,6 +18594,15 @@ def _check_json(args):
     sys.exit(status)
 
 
+def _signal_group(leader, number):
+    """Whether the process group of LEADER took signal NUMBER: there is none when all its processes have ended."""
+    try:
+        os.killpg(leader, number)
+        return True
+    except OSError:
+        return False
+
+
 def _kill_tree(proc):
     """End a child and what it started. Nothing is left running."""
     if proc.poll() is not None:
@@ -18504,16 +18610,20 @@ def _kill_tree(proc):
     if os.name == "nt":  # the system this runs on, not the compiler's target
         subprocess.run([system_program("taskkill.exe"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
     else:
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(proc.pid, sig)
-            except OSError:
-                break
-            try:
-                proc.wait(2)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+        # First the child alone: `run` passes the signal on, and its program would get it twice.
+        proc.terminate()
+        try:
+            proc.wait(2)
+            # Then what it left behind, which gets as long.
+            end = time.monotonic() + 2
+            number = signal.SIGTERM
+            while _signal_group(proc.pid, number) and time.monotonic() < end:
+                number = 0  # only asks whether there is one
+                time.sleep(0.01)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:  # also if a Ctrl+C ends the wait
+            _signal_group(proc.pid, signal.SIGKILL)
     try:
         proc.wait(5)
     except subprocess.TimeoutExpired:
@@ -19041,12 +19151,8 @@ class Watch:
         self.out.flush()
 
     # --- the loop
+    @_stop_unwinds(once=True)  # a terminal that is closed sends a SIGHUP
     def run(self, max_cycles=None):
-        previous = signal.getsignal(signal.SIGTERM)
-        try:
-            signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-        except ValueError:  # not the main thread
-            previous = None
         try:
             self.cycle()
             if self.result.problem and self.result.project is None:
@@ -19060,14 +19166,16 @@ class Watch:
         except KeyboardInterrupt:
             pass
         finally:
-            self.stop_phases()
-            if previous is not None:
-                signal.signal(signal.SIGTERM, previous)
-        if self.json:
-            self.report.emit({"reason": "watch-stopped", "cycles": self.cycles})
-        else:
-            self.out.write("\nstopped\n")
-            self.out.flush()
+            with _not_to_be_stopped():
+                self.stop_phases()
+        try:
+            if self.json:
+                self.report.emit({"reason": "watch-stopped", "cycles": self.cycles})
+            else:
+                self.out.write("\nstopped\n")
+                self.out.flush()
+        except OSError:  # the terminal is closed
+            pass
         return 0
 
 

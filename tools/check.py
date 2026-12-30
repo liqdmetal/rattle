@@ -72,18 +72,20 @@ def tail(out, lines=60, width=400):
 
 def report(steps, runner=None, say=None, strict=False):
     """Run each step. Returns (failed, not_run, results); a missing tool is a failure when strict (CI).
-    The steps that build nothing run side by side, one for each processor; the report keeps the order of the list."""
+    The steps that build nothing run side by side, one for each processor, the slowest started first (S.start_order);
+    the report keeps the order of the list."""
     runner, say = runner or run, say or print
     failed, skipped, results = [], [], []
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        early = pool.map(runner, [step for step in steps if S.quick(step) and not step.missing])
+        quick = [step for step in steps if S.quick(step) and not step.missing]
+        early = {step: pool.submit(runner, step) for step in sorted(quick, key=S.start_order)}
         for step in steps:
             if step.missing:
                 say(f"NOT RUN  {step.id}: {step.missing}")
                 (failed if strict else skipped).append(step)
                 results.append((step, "not-run", step.missing, 0))
                 continue
-            code, out, took = next(early) if S.quick(step) else runner(step)
+            code, out, took = early[step].result() if S.quick(step) else runner(step)
             say(f"{'ok     ' if code == 0 else 'FAILED '}  {step.id} ({took:.0f} s)")
             results.append((step, "ok" if code == 0 else "failed", out, took))
             if code:

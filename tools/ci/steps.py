@@ -187,6 +187,8 @@ def script_steps():
         ["bash", "rattle/bootstrap/release/test-build-name.sh"], need="bash", hint="bash is not installed")
     add("tests-antt-measure", "scripts", "unit tests of AnTT's timing script",
         PY + ["-m", "unittest", "discover", "-s", "antt/bench", "-p", "test_measure.py"])
+    add("tests-antt-cross-summarize", "scripts", "unit tests of AnTT's cross-benchmark summary script",
+        PY + ["-m", "unittest", "discover", "-s", "antt/bench/cross", "-p", "test_*.py"])
     add("tests-antt-tools", "scripts", "AnTT's tools stay inside the folders they are given",
         PY + ["-m", "unittest", "discover", "-s", "antt/tools", "-p", "test_files.py"])
     add("tests-antt-wasm-cache", "scripts", "the default cache of AnTT's WebAssembly fixtures is the user's own",
@@ -259,6 +261,17 @@ def all_steps(plan, base, upstream):
 def quick(step):
     """Steps that need nothing built: what `check.py --quick` runs."""
     return step.group in ("repo", "workflows", "scripts", "ci-controls")
+
+
+# The slowest steps that build nothing, slowest first (in CI on 30 Dec 2026: 330, 308, 259 and 135 s of the 1,275 s of the
+# group `scripts`). They start before the others: started where the list has them, on four processors the last of them ended
+# about two minutes after everything else.
+SLOWEST = ("tests-cargo-rattle", "tests-fuzz", "tests-ci", "tests-repo-scripts")
+
+
+def start_order(step):
+    """The key that sorts the steps into the order they start in; the rest keep the order of the list."""
+    return SLOWEST.index(step.id) if step.id in SLOWEST else len(SLOWEST)
 
 
 def env_for(step):

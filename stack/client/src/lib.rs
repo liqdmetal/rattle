@@ -546,15 +546,19 @@ fn connect_failure(e: tls::stream::ConnectError) -> Error {
     }
 }
 
+fn read_into(stream: &mut (impl Read + Explain), chunk: &mut [u8]) -> Result<usize, Error> {
+    loop {
+        match stream.read(chunk) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {} // by a signal: try again
+            result => return result.map_err(|e| stream.explain(e)),
+        }
+    }
+}
+
 /// Reads more from `stream` onto `buf`; 0 means the other side closed.
 fn read_more(stream: &mut (impl Read + Explain), buf: &mut Vec<u8>) -> Result<usize, Error> {
     let mut chunk = [0u8; 8192];
-    let n = loop {
-        match stream.read(&mut chunk) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {} // by a signal: try again
-            result => break result.map_err(|e| stream.explain(e))?,
-        }
-    };
+    let n = read_into(stream, &mut chunk)?;
     buf.extend_from_slice(&chunk[..n]);
     Ok(n)
 }
@@ -727,20 +731,22 @@ fn receive_body_framed(stream: &mut (impl Read + Explain), method: &str, options
         }
         Framing::Chunked => {
             let mut decoder = Decoder::new(chunk_limits(options));
-            let mut raw = body;
-            loop {
-                let used = decoder.feed(&raw).map_err(chunk_error)?;
-                if decoder.is_done() {
-                    surplus = used < raw.len();
-                    break;
-                }
-                raw.clear();
-                // A chunk that would pass `max_body` is refused at its size line, so the
-                // data kept never passes it. But we refuse only after the read that held
-                // that line, so up to one buffer (8 KiB) more than `max_body` can have been
-                // read from the socket. That is bounded, and fine: nothing keeps it.
-                if read_more(stream, &mut raw)? == 0 {
-                    return Err(Error::Malformed("the chunked body ended early"));
+            surplus = decoder.feed(&body).map_err(chunk_error)? < body.len();
+            if !decoder.is_done() {
+                drop(body);
+                // A chunk past max_body is refused at its size line. At most one read (8 KiB)
+                // can follow that line in the buffer. Only the decoder keeps any body bytes.
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let n = read_into(stream, &mut chunk)?;
+                    if n == 0 {
+                        return Err(Error::Malformed("the chunked body ended early"));
+                    }
+                    let used = decoder.feed(&chunk[..n]).map_err(chunk_error)?;
+                    if decoder.is_done() {
+                        surplus = used < n;
+                        break;
+                    }
                 }
             }
             body = decoder.into_body();

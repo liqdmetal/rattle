@@ -461,6 +461,23 @@ class Stamp(unittest.TestCase):
     def key(self):
         return C.cache_key(self.seed, "HEAD", self.root)
 
+    def test_the_version_line_and_the_commit(self):
+        found = C.VERSION.search("rattle 0.1.0-preview.4 (commit 9e57822798fe1ee3dd8db771fc9cd88ac631c053, target x86_64-unknown-linux-gnu)")
+        self.assertEqual(found[2], "9e57822798fe1ee3dd8db771fc9cd88ac631c053")
+        self.assertIsNone(C.VERSION.search("rattle: command not found"))
+        self.assertTrue(C.COMMIT.match("9" * 40))
+        self.assertFalse(C.COMMIT.match("main"))
+
+    def test_working_inputs_include_hidden_and_untracked_files_without_quoting_their_names(self):
+        rev = self.run_git("rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(C.changed_inputs(self.root, rev), [])
+        self.run_git("update-index", "--assume-unchanged", "rattle/compiler/a.rs")
+        self.write("rattle/compiler/a.rs", "hidden")
+        self.run_git("update-index", "--skip-worktree", "rattle/library/b.rs")
+        self.write("antt/lib/é β.antt", "new")
+        self.write("antt/docs/abc.md", "doc")
+        self.assertEqual(C.changed_inputs(self.root, rev), ["antt/lib/é β.antt", "rattle/compiler/a.rs", "rattle/library/b.rs"])
+
     def test_fetch_main_from_a_subfolder_finds_the_same_inputs_and_build(self):
         self.write("rattle/build/rattle", "local build")
         binary = Path(self.root) / "rattle/build/rattle"

@@ -358,6 +358,13 @@ fn numbers_that_overflow_do_not_wrap_or_panic() {
     for value in ["bytes=18446744073709551616-", "bytes=18446744073709551615-", "bytes=99999999999999999999999999-"] {
         assert_eq!(at(value), Selection::Unsatisfiable, "{value}");
     }
+    // An invalid range is ignored; a valid one starting past the end gets 416.
+    assert_eq!(at("bytes=18446744073709551616-18446744073709551615"), Selection::Whole);
+    assert_eq!(at("bytes=18446744073709551617-00018446744073709551616"), Selection::Whole);
+    assert_eq!(at("bytes=018446744073709551616-18446744073709551616"), Selection::Unsatisfiable);
+    let large = "9".repeat(1000);
+    assert_eq!(at(&format!("bytes=1{large}-{large}")), Selection::Whole);
+    assert_eq!(at(&format!("bytes={large}-1{large}")), Selection::Unsatisfiable);
     assert_eq!(at("bytes=0-18446744073709551616"), part(0, 9999));
     assert_eq!(at("bytes=0-18446744073709551615"), part(0, 9999));
     assert_eq!(at("bytes=-18446744073709551616"), part(0, 9999));

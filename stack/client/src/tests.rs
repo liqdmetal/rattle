@@ -525,6 +525,20 @@ fn read(method: &str, wire: &[u8], limits: &Options) -> Result<Response, Error> 
     results[0].clone()
 }
 
+#[test]
+fn only_bytes_already_read_past_the_trailers_count_as_surplus() {
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let answer = format!("{head}2\r\nhi\r\n0\r\nX-T: 1\r\n\r\n");
+    let wire = format!("{answer}next");
+    // The body fits with the head, starts just after it, or ends exactly on a read boundary.
+    for step in [wire.len(), head.len(), answer.len() - 1, answer.len(), 1] {
+        let mut pipe = Pipe { input: Cursor::new(wire.as_bytes().to_vec()), step, interrupted: false };
+        let got = crate::receive_framed(&mut crate::Unknown(&mut pipe), "GET", &options()).unwrap();
+        assert_eq!(got.response.body, b"hi", "by {step}");
+        assert_eq!(got.surplus, step != 1 && step != answer.len(), "by {step}");
+    }
+}
+
 fn body_of(method: &str, wire: &str) -> Result<Vec<u8>, Error> {
     read(method, wire.as_bytes(), &options()).map(|r| r.body)
 }

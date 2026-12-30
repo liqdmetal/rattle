@@ -4,6 +4,7 @@
 import contextlib
 import io
 import unittest
+from unittest import mock
 
 import controls
 
@@ -22,6 +23,16 @@ class Choice(unittest.TestCase):
             code = controls.main(["--list", "test_plan"])
         self.assertEqual(code, 0)
         self.assertIn("test_plan", out.getvalue())
+
+    def test_a_miss_is_named_again_at_the_end(self):
+        rows = [("a file", "old", "new", "test_x", f"test_{i}") for i in range(100)]
+        ran = lambda row: (set() if row[4] == "test_3" else {row[4]}, set(), {})
+        out = io.StringIO()
+        with mock.patch.multiple(controls, CONTROLS=rows, run=ran), contextlib.redirect_stdout(out):
+            code = controls.main([])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue().splitlines()[-2:],
+                         ["MISSED  test_x.test_3 (a file): no test failed", "ci-controls: 99 of 100 caught"])
 
     def test_a_skip_is_told_apart_on_windows_and_a_mac_and_is_a_miss_elsewhere(self):
         want, skipped = {"test_a"}, {"test_a": "'needs bash'"}

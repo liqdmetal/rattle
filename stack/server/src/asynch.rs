@@ -22,7 +22,7 @@
 //! request's handler to finish needs more workers than it has waiting.
 
 use crate::{
-    append_piece, closing, dated, discard_head, ends_at_close, parse_more, pull, refusal, sweep, Call, Conn, Drain, DrainPlace, End, Handle, Handler, Patience, Plain,
+    append_piece, chunk_error, closing, dated, discard_head, ends_at_close, parse_more, pull, refusal, sweep, Call, Conn, Drain, DrainPlace, End, Handle, Handler, Patience, Plain,
     Server, Shared, CONTINUE, DRAIN_TIME, MAX_BODY, MAX_DRAIN, MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
 };
 use http::chunked::{self, Decoder};
@@ -862,13 +862,11 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
 /// Reads a chunked body, leaving what follows it in `buffer`: `read_chunked` of `lib.rs`.
 async fn read_chunked(io: &Io, buffer: &mut Vec<u8>, chunk: &mut [u8], deadline: Option<Instant>) -> io::Result<Result<Vec<u8>, Response>> {
     let mut decoder = Decoder::new(chunked::Limits::new(MAX_BODY));
+    match decoder.feed(buffer) {
+        Ok(used) => buffer.drain(..used),
+        Err(e) => return Ok(Err(chunk_error(e))),
+    };
     loop {
-        match decoder.feed(buffer) {
-            Ok(used) => buffer.drain(..used),
-            Err(chunked::Error::Malformed) => return Ok(Err(Response::text(400, "bad chunked body"))),
-            Err(chunked::Error::BodyTooLarge) => return Ok(Err(Response::text(413, "body too large"))),
-            Err(chunked::Error::LineTooLong) => return Ok(Err(Response::text(431, "chunk line or trailers too large"))),
-        };
         if decoder.is_done() {
             return Ok(Ok(decoder.into_body()));
         }
@@ -876,7 +874,10 @@ async fn read_chunked(io: &Io, buffer: &mut Vec<u8>, chunk: &mut [u8], deadline:
         if n == 0 {
             return Ok(Err(Response::text(400, "the body ended early")));
         }
-        buffer.extend_from_slice(&chunk[..n]);
+        match decoder.feed(&chunk[..n]) {
+            Ok(used) => buffer.extend_from_slice(&chunk[used..n]),
+            Err(e) => return Ok(Err(chunk_error(e))),
+        }
     }
 }
 

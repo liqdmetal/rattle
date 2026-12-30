@@ -92,6 +92,24 @@ fn a_pointer_to_a_function_may_be_null() {
 }
 
 #[test]
+fn a_block_is_an_address() {
+    // As in Apple's glob.h: the block in the struct used to take `find` with it.
+    let header = "typedef struct { int (^on_block)(const char *, int); const int *(^last)(void); } found;
+int find(const char *, found *);
+int find_with(const char *, int (^by)(const char *, ...), found *);
+typedef void (^handler)(int token);
+const char *watch(handler, void (^const *all)(void));";
+    let written = module(header);
+    assert!(written.left_out.is_empty(), "{:?}", written.left_out);
+    has(header, "pub on_block: *mut c_void,");
+    has(header, "pub last: *mut c_void,");
+    has(header, "pub fn find(arg1: *const c_char, arg2: *mut found) -> c_int;");
+    has(header, "pub fn find_with(arg1: *const c_char, by: *mut c_void, arg3: *mut found) -> c_int;");
+    has(header, "pub type handler = *mut c_void;");
+    has(header, "pub fn watch(arg1: handler, all: *const *mut c_void) -> *const c_char;");
+}
+
+#[test]
 fn what_rattle_cannot_say_is_left_out_with_its_reason() {
     left_out("int print(const char *format, ...);", "print", "variadic");
     left_out("int all(const char *format, __builtin_va_list more);", "all", "`va_list`");
@@ -373,6 +391,81 @@ fn main() {
         let done = Command::new(program).args(words).current_dir(&folder).output().unwrap();
         assert!(done.status.success(), "{program}: {}", String::from_utf8_lossy(&done.stderr));
     }
+    let done = Command::new(folder.join("main")).output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Passes a block made by hand to `qsort_b` of macOS, which calls it. The runtime of blocks also copies it, by the size
+/// in it: the copy keeps what the block held then.
+#[cfg(all(target_os = "macos", panic = "unwind"))]
+#[test]
+fn a_block_made_by_hand_is_called_by_macos() {
+    use std::process::Command;
+    let folder = folder("block");
+    let mut options = options(&folder, "#include <Block.h>\n#include <dlfcn.h>\n#include <stdlib.h>\n", &[]);
+    options.allowlist = ["Block.h", "dlfcn.h", "stdlib.h", "_stdlib.h"].map(String::from).to_vec();
+    // `qsort_b` is in the last file. The SDKs before 15 don't have that file, and `stdlib.h` declares it.
+    let written = run::generate(&options).or_else(|_| {
+        options.allowlist.pop();
+        run::generate(&options)
+    });
+    fs::write(folder.join("sample.rs"), written.unwrap().rattle).unwrap();
+    fs::write(
+        folder.join("main.rs"),
+        "mod sample;
+use sample::*;
+use std::ffi::{c_int, c_ulong, c_void};
+/// A block, as https://clang.llvm.org/docs/Block-ABI-Apple.html lays it out. What it holds comes last.
+#[repr(C)]
+struct Block {
+    class: *const c_void,
+    flags: c_int,
+    reserved: c_int,
+    invoke: extern \"C\" fn(*const Block, *const c_void, *const c_void) -> c_int,
+    about: *const About,
+    sign: c_int,
+}
+#[repr(C)]
+struct About {
+    reserved: c_ulong,
+    size: c_ulong,
+}
+extern \"C\" fn in_order(block: *const Block, a: *const c_void, b: *const c_void) -> c_int {
+    // SAFETY: whoever calls a block passes the block itself, which is a `Block` that lives through the call. `qsort_b`
+    // passes two of the numbers it sorts, which are aligned `c_int`s.
+    unsafe { (*block).sign * (*a.cast::<c_int>() - *b.cast::<c_int>()) }
+}
+/// `block` has to be a `Block`, or a copy of one, that lives through the call.
+fn sorted(block: *mut c_void) -> [c_int; 3] {
+    let mut numbers = [1, 3, 2];
+    // SAFETY: `numbers` holds 3 numbers of 4 bytes each and nothing else uses it during the call. The caller answers for
+    // `block`, whose function takes what `qsort_b` passes, gives one order for the same two numbers and never panics.
+    unsafe { qsort_b(numbers.as_mut_ptr().cast(), 3, 4, block) };
+    numbers
+}
+fn main() {
+    let about = About { reserved: 0, size: size_of::<Block>() as c_ulong };
+    // -2 is RTLD_DEFAULT. Rattle can't name the class itself, which is a variable.
+    // SAFETY: the name ends in a zero byte, and `dlsym` takes RTLD_DEFAULT in place of a handle.
+    let class = unsafe { dlsym(-2isize as *mut c_void, c\"_NSConcreteStackBlock\".as_ptr()) };
+    assert!(!class.is_null());
+    let mut block = Block { class, flags: 0, reserved: 0, invoke: in_order, about: &about, sign: -1 };
+    // SAFETY: `block` is laid out as the runtime reads it and `about` states its size. It holds nothing that needs a
+    // helper to be copied. The copy points to `about` too, which lives until the end of `main`.
+    let copy = unsafe { _Block_copy((&raw const block).cast()) };
+    assert!(!copy.is_null() && copy != (&raw mut block).cast());
+    block.sign = 1;
+    assert_eq!(sorted((&raw mut block).cast()), [1, 2, 3]);
+    assert_eq!(sorted(copy), [3, 2, 1]);
+    // SAFETY: `copy` is from `_Block_copy`, is released once and is not used after this.
+    unsafe { _Block_release(copy) };
+}
+",
+    )
+    .unwrap();
+    let done = Command::new("rustc").args(["--edition=2024", "main.rs", "-o", "main"]).current_dir(&folder).output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
     let done = Command::new(folder.join("main")).output().unwrap();
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
     fs::remove_dir_all(&folder).unwrap();

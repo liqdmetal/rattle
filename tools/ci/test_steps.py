@@ -152,6 +152,18 @@ class Steps(unittest.TestCase):
         self.assertEqual([s.id for s in failed], ["b"])
         self.assertTrue(said[0].startswith("ok") and said[1].startswith("FAILED"), said)
 
+    def test_the_slowest_steps_start_first_and_the_report_keeps_the_order_of_the_list(self):
+        started, ids = [], ["a", "tests-ci", "b", "tests-cargo-rattle"]
+        with mock.patch.object(C.os, "cpu_count", return_value=1):
+            _, _, results = C.report([S.Step(i, "scripts", i, ["x"]) for i in ids],
+                                     runner=lambda s: (started.append(s.id), (0, "", 0.1))[1], say=lambda *_: None)
+        self.assertEqual(started, ["tests-cargo-rattle", "tests-ci", "a", "b"])
+        self.assertEqual([s.id for s, _, _, _ in results], ids)
+
+    def test_every_step_named_as_slowest_is_a_step_of_the_scripts(self):
+        names = {s.id for s in S.script_steps()}
+        self.assertEqual([i for i in S.SLOWEST if i not in names], [])
+
     def test_a_step_that_builds_starts_after_the_steps_before_it(self):
         started, early = {i: threading.Event() for i in ("a", "fmt", "clippy")}, []
         following = {"a": "fmt", "fmt": "clippy"}

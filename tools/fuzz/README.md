@@ -107,6 +107,7 @@ same list a seed gives the same program again. `generate.py` has the list, `FEAT
 | `macros` | `macro_rules!` with an `ident` and a repetition of `expr` arguments. The caller and the macro bind the same name. A weighted sum shows which binding each argument sees and whether each expression stays one operand. |
 | `cleanup` | Move two fields out of a tuple and build another tuple with two `?` expressions. Run both early exits and the successful path. Each destructor prints the id of its value, including the fields left behind. |
 | `places` | Change the index on the right of `+=`. With two integers the right side comes first. With a borrowed integer or a generic `AddAssign` bound the place comes first, even when the type argument is the same integer. Print every call to `IndexMut` and the final array. |
+| `async` | Poll a pinned future by hand. Cancel it before polling, at each suspension and finally let it finish. Compare writes through a borrow, the return value and the order in which a capture and a local are dropped. |
 
 The groups after `captures` draw separately: with these groups left out (`generate(seed, BASE_FEATURES)`) a seed
 makes the program that it made before they were added (`test_fuzz.py`, `BEFORE_THE_EDGE_GROUPS`). A program may end with any status from 0 to 127 (`process::exit`);
@@ -128,7 +129,8 @@ faults. It says nothing about how many faults a Rattle release has.
 - `plant.py` covers shifts, casts, `?`, ranges, exit codes, panic messages, recursion, generics, returned closures, struct updates,
   threads and the outer tag of a nested `Option`. Two macro faults capture the caller's name or turn
   `b * (a + n)` into `b * a + n`. Two cleanup faults lose a temporary on early return or swap the
-  destruction order of two operands. The other nine faults narrow an `f64` initializer, capture a value late,
+  destruction order of two operands. Two async faults drop a capture too soon or lose a write on resumption.
+  Two assignment faults select a place too early or too late. The other nine faults narrow an `f64` initializer, capture a value late,
   omit a destructor, swap the operands of
   a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a
   store through a reborrow. `test_fuzz.py` also runs each fault with only its group enabled and checks the base and every
@@ -165,5 +167,5 @@ faults. It says nothing about how many faults a Rattle release has.
   The summary refuses to total duplicate shards, mixed dates or a range or platform that doesn't belong to its shard.
   Each shard must compare a compiled build, even if the interpreter agreed with rustc.
 
-Not yet: `async`, unions (Rattle refuses them), integer overflow in constants that rustc rejects, anything that reads a file or the clock,
+Not yet: unions (Rattle refuses them), integer overflow in constants that rustc rejects, anything that reads a file or the clock,
 `let` chains, panics inside threads, trait objects with generics and `where` clauses together.

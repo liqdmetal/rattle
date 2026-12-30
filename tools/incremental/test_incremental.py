@@ -311,13 +311,6 @@ class GivenTest(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp(prefix="given-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(self.folder, ignore_errors=True))
 
-    def test_the_version_line_and_the_commit(self):
-        found = given.VERSION.search("rattle 0.1.0-preview.4 (commit 9e57822798fe1ee3dd8db771fc9cd88ac631c053, target x86_64-unknown-linux-gnu)")
-        self.assertEqual(found[2], "9e57822798fe1ee3dd8db771fc9cd88ac631c053")
-        self.assertIsNone(given.VERSION.search("rattle: command not found"))
-        self.assertTrue(given.COMMIT.match("9" * 40))
-        self.assertFalse(given.COMMIT.match("main"))
-
     def test_a_compiler_from_below_is_measured_in_commits_of_its_sources(self):
         git = lambda *words: subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@x", *words],  # noqa: E731
                                             cwd=self.folder, check=True, capture_output=True, text=True).stdout.strip()

@@ -77,6 +77,42 @@ def is_input(path):
     return (path.startswith(INPUT_PREFIXES) or path in INPUT_FILES) and not NOT_COMPILED.match(path)
 
 
+VERSION = re.compile(r"^rattle (.+) \(commit (\S+), target (\S+)\)$", re.M)
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+def version_of(path, env=None):
+    """The commit the local compiler reports, possibly 'unknown' or marked '-dirty'."""
+    try:
+        done = subprocess.run([str(path), "--version"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, errors="replace", timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = VERSION.search(done.stdout)
+    return found[2] if found and not done.returncode else None
+
+
+def changed_inputs(root, commit):
+    """Compare a compiler's commit with the files on disk. None means we can't tell, not a match."""
+    if not commit or not COMMIT.fullmatch(commit):
+        return None
+    roots = [prefix.rstrip("/") for prefix in INPUT_PREFIXES] + list(INPUT_FILES)
+
+    def paths(*args):
+        out = subprocess.check_output(["git", *args, "--", *roots], cwd=root, stderr=subprocess.PIPE)
+        return out.decode("utf-8").split("\0")
+
+    try:
+        changed = paths("diff", "--name-only", "-z", "--no-renames", commit + "^{commit}")
+        added = paths("ls-files", "--others", "--exclude-standard", "-z")
+        flags = paths("ls-files", "-v", "-z")
+    except (OSError, subprocess.CalledProcessError, UnicodeError):
+        return None
+    # Git can hide edits under assume-unchanged and skip-worktree. Count those as changed.
+    hidden = [row[2:] for row in flags if row[:1].islower() or row[:1] == "S"]
+    return sorted(path for path in {*changed, *added, *hidden} if is_input(path))
+
+
 def load(path=DEFAULT_PIN):
     """The `seed` object of the pin file, or None when there is no file or it cannot be read."""
     try:

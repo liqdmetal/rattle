@@ -20,6 +20,8 @@ $STACK_OUT/deploy cloudfront docs > site.json && aws cloudformation deploy --tem
 $STACK_OUT/deploy ecs notes IMAGE /data > task.json   # the notes image writes its database: an empty volume at /data (also iac-aws, kubernetes)
 ```
 
+The `cloudfront` site answers a page `about/index.html` at `/about`, the link that `ui_server::site` writes, and at `/about/`, through a CloudFront function in the template. It leaves every address in `/.well-known/` as it is. Elsewhere it takes a last part with a dot for a file and one without for a page, so it can't answer a file named `LICENSE`, nor `/v1.2` for the page `v1.2/index.html`.
+
 On ECS, the `cloud` image is `scratch` (no shell or `wget`), so container-level `healthCheck` is omitted. The `ecs` and `iac-aws` files make no load balancer either, so they check no health path. For health checks, add an ALB and point its target group at the app's health path. Use `ecs::task_definition_json_with_logs(&app, execution_role_arn)` when enabling `awslogs`.
 
 From code, set more than the defaults (port 8080, `/health`, 256 MB, one to three instances):

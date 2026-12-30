@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use std::io::ErrorKind;
 
 /// A fresh empty folder under the system's temporary folder.
 /// A new folder that only this user can look into. One that is there already, which may be anyone's, is
@@ -817,4 +818,48 @@ fn a_folder_that_is_there_is_left_alone() {
     assert!(first.join("theirs").is_file() && !second.join("theirs").exists());
     std::fs::remove_dir_all(&first).unwrap();
     std::fs::remove_dir_all(&second).unwrap();
+}
+
+/// A reader that goes, or a disk that is full, once it has this many bytes. With `late` it only says so at the flush.
+struct Ends {
+    left: usize,
+    kind: ErrorKind,
+    late: bool,
+    got: Vec<u8>,
+    over: bool,
+}
+
+impl Write for Ends {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        assert!(!self.over, "written to after it failed");
+        let n = buf.len().min(self.left - self.got.len());
+        if n == 0 && !self.late {
+            self.over = true;
+            return Err(self.kind.into());
+        }
+        self.got.extend_from_slice(&buf[..n]);
+        Ok(if self.late { buf.len() } else { n })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.late { Err(self.kind.into()) } else { Ok(()) }
+    }
+}
+
+#[test]
+fn the_names_are_printed_a_file_a_line_and_only_a_reader_that_has_gone_is_no_error() {
+    let manifest = Manifest::from_json(r#"{"a.css": "a.1111111111111111.css", "b.js": "b.2222222222222222.js"}"#).unwrap();
+    let whole = b"a.css a.1111111111111111.css\nb.js b.2222222222222222.js\n";
+    let mut out = Vec::new();
+    manifest.print(&mut out).unwrap();
+    assert_eq!(out, whole);
+    for left in 0..whole.len() {
+        for late in [false, true] {
+            let mut gone = Ends { left, kind: ErrorKind::BrokenPipe, late, got: Vec::new(), over: false };
+            assert!(manifest.print(&mut gone).is_ok(), "gone after {left} bytes");
+            assert_eq!(gone.got, whole[..left]);
+            let mut full = Ends { left, kind: ErrorKind::StorageFull, late, got: Vec::new(), over: false };
+            assert_eq!(manifest.print(&mut full).unwrap_err().kind(), ErrorKind::StorageFull, "full after {left} bytes");
+        }
+    }
 }

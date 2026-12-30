@@ -785,6 +785,9 @@ def main(words):
     except Failed as error:
         print(error, file=sys.stderr)
         return 1
+    except Changed as error:  # Only from the start of a session: every later round catches it itself.
+        say(f"{error} changed while it was being built; start the session again")
+        return 1
     finally:
         store.shrink(options.disk_limit * GIB)
         store.close()

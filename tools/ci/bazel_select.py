@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "proofs"))
+import compiler  # noqa: E402
 import unread  # noqa: E402
 import reach  # noqa: E402  (tools/proofs/reach.py: git paths to workspaces and packages, no Bazel)
 
@@ -521,7 +522,20 @@ def local_plan(root, base):
     return _plan(root, ref, changed, files)
 
 
-def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call):
+def check_local_compiler(root, commit):
+    changes = compiler.changed_inputs(root, commit)
+    remedy = "commit the compiler changes and rebuild with rattle/bootstrap.sh in a clean checkout"
+    if changes is None:
+        raise RuntimeError(f"cannot compare rattle/build/rattle ({commit or 'no version'}) with this checkout; {remedy}")
+    # A compiler from the base can test a library edit. It can't test an edit to the compiler itself.
+    for path in changes:
+        if not path.startswith("rattle/library/"):
+            raise RuntimeError(f"rattle/build/rattle is from {commit[:12]}, but {path!r} differs or is hidden from Git; {remedy}")
+    note = "; testing library changes with the library from that commit in the compiler" if changes else ""
+    print(f"rattle/build/rattle: {commit[:12]}{note}", flush=True)
+
+
+def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call, version=compiler.version_of):
     plan, notes = local_plan(root, base)
     for note in notes:
         print(note)
@@ -558,6 +572,7 @@ def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call):
     if not run or not count:
         return 0
 
+    check_local_compiler(root, version(root / "rattle/build/rattle"))
     # No CI time cap, shared target files, `bazel clean` or command-line length limit.
     status = 0
     with tempfile.TemporaryDirectory() as folder:

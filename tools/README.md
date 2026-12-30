@@ -54,6 +54,16 @@ It needs `rattle/build/rattle`. The comparison is with the exact commit you name
 and untracked files that Git does not ignore. Save your edits first. As with any Bazel run, don't change the checkout
 underneath it.
 
+Before running a nonempty list, `--run` asks `rattle/build/rattle --version` which commit the compiler was
+built from. It compares that commit (not `--base`) with the compiler inputs on disk. An edit under
+`rattle/library/` can still be tested with the base compiler; the command says when that compiler itself
+has the earlier library. Other changed inputs, including new files Git doesn't ignore, stop the run.
+A dirty or unknown build, or a commit missing from a shallow clone, can't be compared. Fetch the missing
+commit or commit your compiler edits and rebuild from a clean checkout. A listing needs no compiler.
+
+This is a local check against the commit the executable reports, not proof of its origin. Use a trusted
+build with the right `RATTLE_COMMIT`; don't override it to make a different build look current.
+
 Selection follows packages, not individual functions. It includes the tests, manual compiler proofs and stack builds
 that CI selects, and builds affected library proof crates even if no test uses them. A change to `core` can reach most
 of the tree. There is no CI shard limit or automatic `bazel clean`. A partial query stops the run. A listing or an

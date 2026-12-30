@@ -264,7 +264,7 @@ To add a destructor, implement `fn drop(&mut self) { .. }`. The compiler drops e
 
 ### Panics abort
 
-There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors. Most of the library's panics print a message to standard error, but `panic!` and `assert!` generally only do so in crates that use the Rust dialect. A stack overflow silently kills the process with `SIGTRAP`. A build that proves nothing, such as `cargo rattle run`, prints them all, in plain Rattle too, with the file and line; a proved build has no check to fail, as its proofs show.
+There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors. Most of the library's panics print a message to standard error, but `panic!` and `assert!` generally only do so in crates that use the Rust dialect. A build that proves nothing, such as `cargo rattle run`, prints them all, in plain Rattle too, with the file and line; a proved build has no check to fail, as its proofs show. A stack overflow kills the process with `SIGTRAP`. An unproved build for Linux usually says so first, unless `rattle build -O3` made it, which `cargo rattle build --release` runs for a package with no foreign code.
 
 ### Monomorphization is optional
 
@@ -305,13 +305,13 @@ See the READMEs for [`core`](../library/core/README.md) and [`std`](../library/s
 
 ## What is missing
 
-- **Language features**: There is no `union`, `asm!` or `core::arch`. We also don't have procedural macros or build scripts. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet.
-- **A full standard library**: The library has most of the usual types, but it lacks their rarer methods and can't start a process. `os::linux` only has some system calls, and it doesn't have `mmap` or `io_uring`.
+- **Language features**: There is no `union`, `asm!` or `core::arch`. We also don't have procedural macros or build scripts. `cargo rattle` adds, locks and updates packages, but there is no index of our own yet: you name one that somebody runs.
+- **A full standard library**: The library has most of the usual types, but it lacks their rarer methods, and only a build with `--unproved` can start a process. `os::linux` only has some system calls, and it doesn't have `mmap` or `io_uring`.
 - **Library contracts**: All but a few modules of the library are proven safe, but most of it doesn't have functional contracts yet. For example, you can't prove anything that depends on what some iterators yield.
 - **Verified FFI**: Calling [a foreign function](../compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers the resulting executable. A program that foreign code calls into needs `proved = False`. [Calling a proved Rattle function from Rust](RUST.md) shows the incremental step that works today, with its limits stated.
 - **Complete proof generation**: The compiler can't generate proofs for [some safe code](../compiler/proving/proof-terms/README.md#what-is-unsupported), and for some valid functions it generates a proof that doesn't check. Very large functions and crates can also exceed AnTT's step limit.
 - **Compile-time checks for generic types**: A type that is too large, nests too deeply or contains itself may compile and then abort at run time, even in a verified program.
-- **Debug information**: Executables have function names but no line or unwind tables, and an inlined function shows up under its caller's name in profiles and debuggers.
+- **Debug information**: Executables have function names. For Linux, `rattle build --unproved -g` adds the line of each function that it compiles, and unwind tables for code that isn't optimized, but not the lines inside a function ([Debugging](DEBUGGING.md)). An inlined function shows up under its caller's name in profiles and debuggers.
 - **Windows**: The compiler runs on Windows, and builds programs for it, only as an unproved preview that you build yourself. [Rattle on Windows](windows.md) says how, and what does not work.
 
 [The reference](REFERENCE.md#other-rules) lists the smaller restrictions.

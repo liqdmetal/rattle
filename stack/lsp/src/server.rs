@@ -407,7 +407,7 @@ impl Server {
     fn place_of(&mut self, file: &str, line: usize, column: usize) -> Option<(PathBuf, String, Value, usize)> {
         let path = plain(&self.workspace.root.join(file));
         let source = self.asked(&path)?;
-        let line = line.checked_sub(1).filter(|line| *line < source.text.split('\n').count())?;
+        let line = line.checked_sub(1).filter(|line| *line < source.lines.count())?;
         let row = source.lines.line(&source.text, line);
         // The protocol counts UTF-16 units, the run characters; the line ends where its text does.
         let before: String = row.chars().take(column.saturating_sub(1)).collect();

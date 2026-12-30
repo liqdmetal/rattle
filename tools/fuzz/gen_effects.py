@@ -1,7 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
-"""The groups `drop`, `cleanup`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
+"""The groups `drop`, `cleanup`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
 in which order operands are evaluated, what constants and statics hold, and what the standard collections do."""
 
 
@@ -72,6 +72,53 @@ class Effects:
         var, _, _ = rng.choice(scope.scalars)
         return ["for stop in 0u8..3 {", f"    let packed = pack({var} as u32 & 255, stop);",
                 '    println!("packed {} {:?}", stop, packed);', "}"]
+
+    def suspensions(self, scope):
+        # Stop a fresh future at every poll boundary, including before the first
+        # poll. A write through a borrow and two different drops reveal its state.
+        rng = self.async_rng
+        var, _, _ = rng.choice(scope.scalars)
+        first, second = rng.randint(1, 3), rng.randint(1, 3)
+        self.reg("async", [
+            "struct Ticket(u32);",
+            'impl Drop for Ticket { fn drop(&mut self) { println!("release {}", self.0); } }',
+            "async fn pause(mut left: u32) {",
+            "    std::future::poll_fn(move |cx| {",
+            "        if left == 0 { return std::task::Poll::Ready(()); }",
+            "        left -= 1;",
+            "        cx.waker().wake_by_ref();",
+            "        std::task::Poll::Pending",
+            "    }).await;",
+            "}",
+            "async fn advance(state: &mut u32, held: Ticket) -> u32 {",
+            "    let _local = Ticket(2);",
+            "    *state += 1;",
+            f"    pause({first}).await;",
+            "    drop(held);",
+            "    *state += 2;",
+            f"    pause({second}).await;",
+            "    *state += 4;",
+            "    *state",
+            "}",
+        ])
+        return ["{", "    use std::future::Future;",
+                "    use std::task::{Context, Poll, Waker};",
+                f"    let initial = {var} as u32 & 255;",
+                f'    println!("waits {{}} {first} {second}", initial);',
+                f"    for polls in 0..={first + second + 1}u32 {{",
+                "        let mut state = initial;",
+                "        let mut task = Box::pin(advance(&mut state, Ticket(1)));",
+                "        let mut cx = Context::from_waker(Waker::noop());",
+                "        let mut answer = None;",
+                "        for _ in 0..polls {",
+                "            if let Poll::Ready(n) = task.as_mut().poll(&mut cx) {",
+                "                answer = Some(n);",
+                "                break;",
+                "            }",
+                "        }",
+                "        drop(task);",
+                '        println!("stopped {} {} {:?}", polls, state, answer);',
+                "    }", "}"]
 
     def places(self, scope, ty):
         # Only the first += has two known primitive operands. With a reference

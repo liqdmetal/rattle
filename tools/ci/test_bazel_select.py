@@ -135,6 +135,41 @@ class Local(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "could not load a package"):
                 B.bazel_query("tests(//...)", self.root / "rattle", local_lockfile="--lockfile_mode=off")
 
+    def test_local_run_compares_with_the_compiler_not_the_selection_base(self):
+        rev = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        source = self.root / "rattle/compiler/c.rt"
+        source.write_text("changed")
+        subprocess.run(GIT + ["add", str(source)], cwd=self.root, check=True)
+        subprocess.run(GIT + ["commit", "-qm", "new compiler"], cwd=self.root, check=True)
+        # Only the test is edited since HEAD. The executable is older than HEAD, even if just copied here.
+        (self.root / "rattle/tests/x/t.rt").write_text("test")
+        with self.assertRaisesRegex(RuntimeError, "rattle/compiler/c.rt"):
+            B.local(self.root, "HEAD", "bazel", True, self.one_target, self.fail, lambda _: rev)
+
+    @staticmethod
+    def one_target(expr, cwd, bazel, *, local_lockfile):
+        return {"//tests/x:one_test"}, []
+
+    def test_new_staged_and_removed_sources_stop_a_run_but_not_a_listing(self):
+        rev = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        path = self.root / "rattle/compiler/é.rt"
+        path.write_text("new")
+        self.assertEqual(B.local(self.root, "HEAD", "bazel", False, self.one_target, self.fail, self.fail), 0)
+        for action in ("new", "staged", "removed"):
+            if action == "staged":
+                subprocess.run(GIT + ["add", str(path)], cwd=self.root, check=True)
+            if action == "removed":
+                path.unlink()
+                (self.root / "rattle/compiler/c.rt").unlink()
+            with self.subTest(action=action), self.assertRaisesRegex(RuntimeError, "rattle/compiler/"):
+                B.local(self.root, "HEAD", "bazel", True, self.one_target, self.fail, lambda _: rev)
+
+    def test_an_unknown_build_is_not_a_match(self):
+        (self.root / "rattle/tests/x/t.rt").write_text("change")
+        for rev in (None, "unknown", "a" * 40 + "-dirty", "f" * 40):
+            with self.subTest(rev=rev), self.assertRaisesRegex(RuntimeError, "cannot compare"):
+                B.local(self.root, "HEAD", "bazel", True, self.one_target, self.fail, lambda _: rev)
+
     def test_list_then_run_keeps_every_target_and_the_first_failure(self):
         (self.root / "stack/sample").mkdir(parents=True)
         (self.root / "stack/sample/MODULE.bazel").touch()
@@ -156,7 +191,9 @@ class Local(unittest.TestCase):
         self.assertEqual(B.local(self.root, "HEAD~1", "bazel", False, ask, run), 0)
         self.assertIn("//library/core:standalone", self.said.getvalue())
         self.assertEqual(calls, [])
-        self.assertEqual(B.local(self.root, "HEAD~1", "bazel", True, ask, run), 7)
+        base = subprocess.check_output(GIT + ["rev-parse", "HEAD~1"], cwd=self.root, text=True).strip()
+        self.assertEqual(B.local(self.root, "HEAD~1", "bazel", True, ask, run, lambda _: base), 7)
+        self.assertIn("library changes", self.said.getvalue())
         self.assertEqual(calls, [("rattle", "test", tests), ("rattle", "build", {"//library/core:standalone"}),
                                  ("sample", "build", {"//:example"})])
 
@@ -187,7 +224,8 @@ class Local(unittest.TestCase):
                 self.assertNotIn("step_caches=", flag)
             return 0
 
-        self.assertEqual(B.local(self.root, "HEAD", "bazel", True, ask, run), 0)
+        rev = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        self.assertEqual(B.local(self.root, "HEAD", "bazel", True, ask, run, lambda _: rev), 0)
         self.assertEqual(seen, {("rattle", "test"), ("rattle", "build"), ("sample", "build")})
 
     def test_docs_alone_need_no_bazel(self):

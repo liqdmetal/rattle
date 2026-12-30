@@ -1030,7 +1030,7 @@ fn the_command_line_is_an_address_and_optionally_tls_with_two_files() {
 fn certificate(dir: &std::path::Path) -> https::Tls {
     std::fs::create_dir_all(dir).unwrap();
     let made = std::process::Command::new("openssl")
-        .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "key.pem", "-out", "chain.pem"])
+        .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt", "ec_param_enc:named_curve", "-nodes", "-keyout", "key.pem", "-out", "chain.pem"])
         .args(["-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"])
         .current_dir(dir)
         .output()

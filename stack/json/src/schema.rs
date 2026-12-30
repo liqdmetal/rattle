@@ -353,17 +353,10 @@ fn check_schema(document: (&Value, &Defs), schema: &Value, ptr: &At, depth: usiz
             "additionalProperties" | "items" | "not" => {
                 check_schema(document, value, &at, depth + 1)?;
             }
-            "prefixItems" => {
+            "prefixItems" | "allOf" | "anyOf" | "oneOf" => {
                 let Value::Array(subs) = value else {
-                    return Err(refused_at(&at, "prefixItems must be an array of schemas"));
-                };
-                for (i, sub) in subs.iter().enumerate() {
-                    check_schema(document, sub, &At::Child(&at, &i.to_string()), depth + 1)?;
-                }
-            }
-            "allOf" | "anyOf" | "oneOf" => {
-                let Value::Array(subs) = value else {
-                    return Err(refused_at(&at, "expected an array of schemas"));
+                    let why = if key == "prefixItems" { "prefixItems must be an array of schemas" } else { "expected an array of schemas" };
+                    return Err(refused_at(&at, why));
                 };
                 if subs.is_empty() {
                     return Err(refused_at(&at, "must not be an empty array"));

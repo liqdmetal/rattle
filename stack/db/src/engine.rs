@@ -246,10 +246,45 @@ fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
     })
 }
 
-fn keeps(filter: &Option<Expr>, table: &Table, scope: Scope, params: &[Value]) -> Result<bool, String> {
-    match filter {
-        None => Ok(true),
-        Some(expr) => Ok(eval(expr, table, scope, params)?.truth()? == Some(true)),
+/// A WHERE, made ready to be asked of every row of one table.
+enum Filter<'a> {
+    /// There is none: every row stays.
+    All,
+    /// `column = value`, with a value of the column's own type: the column's position is found once, and a row
+    /// costs one comparison. NULL is never equal to `value`, so such a row goes, as it does when the answer is
+    /// unknown. Nothing here can be an error.
+    Equal(usize, &'a Value),
+    Other(&'a Expr),
+}
+
+impl<'a> Filter<'a> {
+    fn new(filter: &'a Option<Expr>, table: &Table, params: &'a [Value]) -> Filter<'a> {
+        let Some(expr) = filter else { return Filter::All };
+        Filter::equal(expr, table, params).unwrap_or(Filter::Other(expr))
+    }
+
+    /// `Equal`, where `expr` is that. Anything else, with every error it may be, is left to `eval`.
+    fn equal(expr: &'a Expr, table: &Table, params: &'a [Value]) -> Option<Filter<'a>> {
+        let Expr::Binary(Op::Eq, a, b) = expr else { return None };
+        let (name, value) = match (&**a, &**b) {
+            (Expr::Column(name), value) | (value, Expr::Column(name)) => (name, value),
+            _ => return None,
+        };
+        let value = match value {
+            Expr::Value(value) => value,
+            Expr::Param(at) => params.get(*at)?,
+            _ => return None,
+        };
+        let at = table.column(name).ok()?;
+        (*value != Value::Null && value.fits(table.columns[at].ty)).then_some(Filter::Equal(at, value))
+    }
+
+    fn keeps(&self, table: &Table, row: &[Value], params: &[Value]) -> Result<bool, String> {
+        match self {
+            Filter::All => Ok(true),
+            Filter::Equal(at, value) => Ok(row[*at] == **value),
+            Filter::Other(expr) => holds(expr, table, row, params),
+        }
     }
 }
 
@@ -289,10 +324,11 @@ fn window(offset: &Option<Expr>, limit: &Option<Expr>, table: &Table, params: &[
 /// The column names a SELECT returns, in pick order.
 fn column_names(table: &Table, picks: &[Pick]) -> Vec<String> {
     let mut columns = Vec::new();
-    for pick in picks {
+    for (at, pick) in picks.iter().enumerate() {
         match pick {
             // A joined column is `q.col` inside; its name outside is `col`.
             Pick::All => columns.extend(table.columns.iter().map(|c| c.name.rsplit('.').next().unwrap_or(&c.name).to_string())),
+            Pick::Expr(_, label) if label.is_empty() => columns.push(format!("column{}", at + 1)),
             Pick::Expr(_, label) => columns.push(label.clone()),
             Pick::Count => columns.push("count".into()),
         }
@@ -406,8 +442,9 @@ pub(crate) fn run_changed(tables: &mut Tables, statement: &Statement, params: &[
             // A row whose values the SET leaves as they were is no change, and the caller need not write the file
             // for it: of its cells only those that the SET names can differ, so those are the ones compared.
             let mut differs = false;
+            let filter = Filter::new(filter, table, params);
             for (at, old) in table.rows.iter().enumerate() {
-                if keeps(filter, table, Scope::Row(&old[..]), params)? {
+                if filter.keeps(table, old, params)? {
                     let mut new = old.clone();
                     for (target, expr) in &targets {
                         new[*target] = eval(expr, table, Scope::Row(&old[..]), params)?.into_owned();
@@ -437,8 +474,9 @@ pub(crate) fn run_changed(tables: &mut Tables, statement: &Statement, params: &[
         Statement::Delete { table: name, filter } => {
             let table = tables.get_mut(name).ok_or_else(|| format!("no table {name}"))?;
             let mut goes = Vec::with_capacity(table.rows.len());
+            let filter = Filter::new(filter, table, params);
             for row in &table.rows {
-                goes.push(keeps(filter, table, Scope::Row(&row[..]), params)?);
+                goes.push(filter.keeps(table, row, params)?);
             }
             let changed = goes.iter().filter(|goes| **goes).count();
             if changed > 0 {
@@ -462,6 +500,7 @@ pub fn read(tables: &Tables, statement: &Statement, params: &[Value]) -> Result<
             // The names are rewritten first, so what follows sees one table
             // and plain names whether or not the query joins or qualifies.
             let mut exprs = Exprs { picks: picks.clone(), filter: filter.clone(), group: group.clone(), having: having.clone(), order: order.clone() };
+            let terms = crate::order::take(picks, &mut exprs.order);
             let joined;
             let table = if joins.is_empty() {
                 let table = tables.get(name).ok_or_else(|| format!("no table {name}"))?;
@@ -471,11 +510,13 @@ pub fn read(tables: &Tables, statement: &Statement, params: &[Value]) -> Result<
                 joined = join::joined(tables, name, alias.as_deref(), joins, &mut exprs, params)?;
                 &joined
             };
+            crate::order::put(terms, &exprs.picks, &mut exprs.order, table)?;
             let Exprs { picks, filter, group, having, order } = &exprs;
             let mut rows: Vec<&[Value]> = Vec::new();
+            let wanted = Filter::new(filter, table, params);
             for row in &table.rows {
                 let row: &[Value] = row;
-                if keeps(filter, table, Scope::Row(row), params)? {
+                if wanted.keeps(table, row, params)? {
                     rows.push(row);
                 }
             }

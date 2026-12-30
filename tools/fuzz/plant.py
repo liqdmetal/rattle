@@ -119,6 +119,16 @@ def reversed_operands(text):
     return text.replace("parcel(n + 6, stop != 1)?, moved", "moved, parcel(n + 6, stop != 1)?")
 
 
+def lost_resume_write(text):
+    """On resuming the first await the write through the stored borrow is lost."""
+    return text.replace("drop(held);\n    *state += 2;", "drop(held);")
+
+
+def early_release(text):
+    """A capture is released on entry instead of after the first await."""
+    return text.replace("    drop(held);\n", "").replace("let _local = Ticket(2);", "drop(held); let _local = Ticket(2);")
+
+
 def early_place(text):
     """Choose the destination before evaluating the RHS even for two primitive integers."""
     return text.replace("row[at] += { at = end; change };", "row[at] += { at = end; &change };")
@@ -186,6 +196,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "captured_macro_argument": ("macros", captured_macro_argument),
           "ungrouped_macro_argument": ("macros", ungrouped_macro_argument),
           "leaked_operand": ("cleanup", leaked_operand), "reversed_operands": ("cleanup", reversed_operands),
+          "lost_resume_write": ("async", lost_resume_write), "early_release": ("async", early_release),
           "early_place": ("places", early_place), "late_generic_place": ("places", late_generic_place),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),
           "missing_drop": ("drop", missing_drop), "swapped_scrutinees": ("patterns", swapped_scrutinees),

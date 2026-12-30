@@ -8,7 +8,6 @@ still builds the rest, with the fit check saying it cannot tell. One that was bu
 `--compiler` names it.
 """
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -18,13 +17,9 @@ from crates import Failed, environment
 from store import File, key_of, sha256_of
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "ci"))
-from compiler import INPUT_FILES, INPUT_PREFIXES, is_input  # noqa: E402 (the one rule for what a compiler is built from is written there)
+from compiler import COMMIT, changed_inputs, version_of  # noqa: E402
 
 COMPILER_PY = Path(__file__).resolve().parents[1] / "ci" / "compiler.py"
-VERSION = re.compile(r"^rattle (.+) \(commit (\S+), target (\S+)\)$", re.M)
-COMMIT = re.compile(r"^[0-9a-f]{40}$")
-# The folders and files the fit check reads, as git pathspecs: of what they hold, `is_input` says which are the compiler's.
-ROOTS = tuple(dict.fromkeys([prefix.rstrip("/") for prefix in INPUT_PREFIXES] + list(INPUT_FILES)))
 # What counts as a commit that touches the compiler or the library, for the distance and the download. The fit check reads
 # `is_input` instead: it takes the `specs` and the tests that are modules of the compiler, and the `third_party` folders
 # that many compiler sources are links into, which these pathspecs leave out.
@@ -72,17 +67,6 @@ class Given:
         if self.distance:
             return text + f", {self.distance} commit{'s' * (self.distance != 1)} to the compiler or the library before yours"
         return text + ", the last commit to the compiler or the library before yours"
-
-
-def version_of(path):
-    """The commit that a compiler says it was built from, or None if this is no compiler that runs here."""
-    try:
-        done = subprocess.run([str(path), "--version"], env=environment(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              errors="replace", timeout=20, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    found = VERSION.search(done.stdout)
-    return found[2] if found else None
 
 
 def runs(path):
@@ -134,7 +118,7 @@ def found_on_this_machine(root, store, say):
         if real in seen or not os.path.isfile(real):
             continue
         seen.add(real)
-        commit = version_of(real)
+        commit = version_of(real, environment())
         if commit is None:
             # The seed that download kept says nothing about its version, but download checked that it runs here, so
             # it is a compiler of this machine and is found again rather than downloaded anew each run. Any other
@@ -164,7 +148,7 @@ def download(root, store, say):
         if done.returncode == 0 and out.is_file():
             # The seed that CI starts from is an old release that says nothing about its version. It is still a compiler
             # to build the rest from; it cannot be judged, so the fit check says it cannot tell.
-            commit = version_of(out)
+            commit = version_of(out, environment())
             if commit is None and not runs(out):
                 said = f"{out} is no compiler that runs on this machine"
                 shutil.rmtree(folder, ignore_errors=True)
@@ -185,7 +169,7 @@ def find(root, store, say, named=None, offline=False):
             raise NoCompiler(f"{named} is no file")
         # A compiler that says nothing is accepted when it is named, as the text at the top of this file says: it cannot
         # be judged, so the fit check says it cannot tell, and the build goes on from it.
-        commit = version_of(path)
+        commit = version_of(path, environment())
         if commit is None and not runs(path):
             raise NoCompiler(f"{named} isn't a compiler that runs on this machine")
         given = judge(root, os.path.realpath(path), "named by --compiler", commit)
@@ -222,11 +206,4 @@ def compiler_changes(root, given):
     `third_party` folders that many compiler sources are links into, and the `specs` that are modules of a crate."""
     if given.distance is None:
         return None
-    flagged = git(root, "ls-files", "-v", "--", *ROOTS)
-    changed = git(root, "diff", "--name-only", "--no-renames", given.commit, "--", *ROOTS)
-    added = git(root, "ls-files", "--others", "--exclude-standard", "--", *ROOTS)
-    if None in (flagged, changed, added):
-        return None
-    # git shows no change in a file that is marked `assume-unchanged` or `skip-worktree`.
-    hidden = [line[2:] for line in flagged.splitlines() if line[:1].islower() or line[:1] == "S"]
-    return sorted({path for path in {*changed.splitlines(), *added.splitlines(), *hidden} if is_input(path)})
+    return changed_inputs(root, given.commit)

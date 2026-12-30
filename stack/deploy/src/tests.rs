@@ -938,3 +938,33 @@ true
     assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "700\n700\ntaken: own\n");
 }
+
+/// Runs the function in Node.
+#[test]
+fn a_static_site_answers_a_page_at_its_link() {
+    let template = static_site::cloudfront_template("docs").unwrap();
+    assert!(template.contains(&format!("\"FunctionCode\": \"{}\"", static_site::PAGE_FILE)));
+    assert!(!static_site::PAGE_FILE.contains(['"', '\\', '\n']), "it stands in a JSON string");
+    assert!(template.contains("\"EventType\": \"viewer-request\", \"FunctionARN\": { \"Fn::GetAtt\": [\"PageFile\", \"FunctionARN\"] }"));
+    let pages = [
+        ("/", "/index.html"),
+        ("/about", "/about/index.html"),
+        ("/about/", "/about/index.html"),
+        ("/v1.2/notes", "/v1.2/notes/index.html"),
+        ("/about/index.html", "/about/index.html"),
+        ("/assets/app.js", "/assets/app.js"),
+        ("/.well-known/security.txt", "/.well-known/security.txt"),
+        ("/.well-known/apple-app-site-association", "/.well-known/apple-app-site-association"),
+        ("/.well-known/", "/.well-known/"),
+        ("/.well-known/a/", "/.well-known/a/"),
+        ("/docs/.well-known/", "/docs/.well-known/index.html"),
+    ];
+    let mut program = static_site::PAGE_FILE.to_string();
+    for (link, _) in pages {
+        program.push_str(&format!("\nconsole.log(handler({{ request: {{ uri: '{link}' }} }}).uri);"));
+    }
+    let run = std::process::Command::new("node").args(["-e", &program]).output().expect("node runs (the stack tests need Node.js)");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let files = String::from_utf8(run.stdout).unwrap();
+    assert_eq!(files.lines().collect::<Vec<_>>(), pages.map(|(_, file)| file));
+}

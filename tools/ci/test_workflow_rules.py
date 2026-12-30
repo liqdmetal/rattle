@@ -647,5 +647,34 @@ class BuildBuddyKey(unittest.TestCase):
         self.assertIn("rattle-remote:", text)
 
 
+def push_filter(name):
+    """The lines of the `push:` trigger of a workflow of this repository."""
+    text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+    return re.search(r"^  push:\n((?:    .*\n)+)", text, re.M)[1].splitlines()
+
+
+class TriggersOfMain(unittest.TestCase):
+    def test_the_cache_is_built_when_antt_changes_and_once_a_day(self):
+        push = [line.strip() for line in push_filter("cache.yml") if not line.strip().startswith("#")]
+        self.assertEqual(push, ["branches: [main]", "paths:", '- "antt/**"', '- ".github/workflows/cache.yml"'])
+        text = (ROOT / ".github/workflows/cache.yml").read_text(encoding="utf-8")
+        self.assertIn('- cron: "17 3 * * *"', text)
+
+    def test_every_workspace_whose_cache_is_saved_lies_under_antt(self):
+        # The path filter above is right only while every rust-cache of this workflow builds antt/.
+        text = (ROOT / ".github/workflows/cache.yml").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r"^          workspaces: (.+)$", text, re.M)), {"antt"})
+
+    def test_the_scan_of_main_runs_for_every_file_that_a_scanner_reads(self):
+        push = "\n".join(push_filter("codeql.yml"))
+        listed = set(re.findall(r'^      - "(.+)"$', push, re.M))
+        self.assertNotIn("paths-ignore", push)
+        for wanted in ("**/*.rs", "**/Cargo.toml", "**/Cargo.lock", "**/rust-toolchain.toml", "**/*.py", "**/*.js", "**/*.mjs", "**/*.ts",
+                       "**/*.html", "**/*.json", "**/*.yml", "**/*.yaml", ".github/**"):
+            self.assertIn(wanted, listed)
+        text = (ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
+        self.assertIn("  schedule:\n    - cron:", text)
+
+
 if __name__ == "__main__":
     unittest.main()

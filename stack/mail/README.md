@@ -51,6 +51,7 @@ With `Options::tls` set, the last two change nothing: the password goes inside T
 - Base64 attachment lines wrap at **76 characters** (RFC 2045 §6.8).
 - Encoded-words are at most **75 characters** (RFC 2047); longer text is split into several encoded-words, and a header that has one is folded at its spaces to lines of at most **76 characters**.
 - SMTP reply lines are at most **512 bytes**.
+- The text of an `Error::Server` is that of the lines of the refusal, joined by a space (after `AUTH PLAIN` it is our own). No further line is added once it has **4096 bytes**.
 
 ## Example
 
@@ -88,6 +89,8 @@ if let Err(error) = client.quit() {
 ## When `send` fails
 
 `Error::Server` and `Error::BadRequest` say that the server has not taken the message. After any other error (`Timeout`, `Io`, `Tls`, `Protocol`) nobody can tell: when the connection is cut or the time runs out after the end of the message was sent, the server may have taken it, and only its answer is missing. **Sending again can then deliver the message twice.** Set `Message::message_id` yourself and keep it for the second try, so that the copies can be told to be the same message.
+
+After an `Error::Server` the transaction is reset and the client can send again. When the reset fails, and after `Timeout`, `Io`, `Tls` or `Protocol`, each later `send` is an `Error::Protocol`: connect again.
 
 ## What it does not do
 

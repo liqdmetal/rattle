@@ -538,6 +538,24 @@ fn a_key_is_found_again_in_a_table_of_any_size() {
 }
 
 #[test]
+fn lookups_in_a_large_root_keep_written_order_and_quoted_paths() {
+    let mut text = String::from("\"z.α\".port = 5\n");
+    for i in (0..40).rev() {
+        text.push_str(&format!("k{i} = {i}\n"));
+    }
+    let doc = ok(&text);
+    assert_eq!(doc.entries()[0].0, "z.α");
+    assert_eq!(doc.entries()[1].0, "k39");
+    assert_eq!(doc.get_integer("\"z.α\".port"), Some(5));
+    assert_eq!(doc.get_integer("z.α.port"), None);
+    for i in 0..40 {
+        assert_eq!(doc.get_integer(&format!("k{i}")), Some(i));
+    }
+    assert_eq!(doc.get("k4a"), None);
+    assert_eq!(doc.get("k4.port"), None);
+}
+
+#[test]
 fn a_dotted_key_returns_to_its_table_after_the_index_grows() {
     let mut text = String::new();
     for i in 0..20 {

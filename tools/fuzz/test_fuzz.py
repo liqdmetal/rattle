@@ -117,6 +117,7 @@ class Generate(unittest.TestCase):
               "niches": ("type Slot = Option<Option<std::num::NonZero", "Some(None) =>", "show_slot(slot.take())"),
               "macros": ("macro_rules! weighted_sum", "$($term:expr),+", "weighted_sum!(base; base "),
               "cleanup": ("struct Parcel", "let moved = parts.", "parcel(n + 7, stop != 2)?"),
+              "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
               "places": ("struct Slots", "std::ops::IndexMut<usize>", "add_at<T: std::ops::AddAssign<T>>")}
 
     def test_every_group_is_tested_and_a_group_alone_makes_its_constructs(self):
@@ -166,6 +167,22 @@ class Generate(unittest.TestCase):
         self.assertNotEqual(wrong[2], late)
         for actual, expected in zip(wrong, [full, early, late], strict=True):
             self.assertCountEqual(actual, expected)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_cancellation_releases_only_live_values_and_keeps_writes_before_the_await(self):
+        seed = next(s for s in range(100) if "async" in generate.Generator(s).features)
+        with tempfile.TemporaryDirectory() as work:
+            lines = plant.rustc_run(work, generate.generate(seed, ["async"]), "rustc").out.decode().splitlines()
+        initial, first, second = map(int, next(line for line in lines if line.startswith("waits ")).split()[1:])
+        expected = []
+        for n in range(first + second + 2):
+            ready = n > first + second
+            value = initial + (7 if ready else 3 if n > first else 1 if n else 0)
+            order = [1] if not n else [2, 1] if n <= first else [1, 2]
+            expected.extend(f"release {ticket}" for ticket in order)
+            answer = f"Some({value})" if ready else "None"
+            expected.append(f"stopped {n} {value} {answer}")
+        self.assertEqual([line for line in lines if line.startswith(("release ", "stopped "))], expected)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_compound_assignment_selects_the_place_once_in_the_right_order(self):

@@ -191,6 +191,11 @@ fn serve_answers_a_folder_with_its_index_and_leaves_the_rest_to_files() {
     let docs = get(&router, "/docs/");
     assert!(docs.starts_with("HTTP/1.1 200") && docs.ends_with(&format!("docs page{tag}")), "{docs}");
     assert!(get(&router, "/docs/index.html").ends_with(&format!("docs page{tag}")));
+    // A browser is sure to ask for a file again after an edit only if it is told to.
+    fs::write(dir.join("style.css"), "p {}").unwrap();
+    let sheet = get(&router, "/style.css");
+    assert!(sheet.starts_with("HTTP/1.1 200") && sheet.contains("\r\nCache-Control: no-cache\r\n") && sheet.contains("\r\nETag: "), "{sheet}");
+    assert!(top.contains("\r\nCache-Control: no-store\r\n") && !top.contains("no-cache"), "{top}");
     for missing in ["/empty/", "/docs", "/nothing.html", "/.secret", "/../index.html", "/%2e%2e/"] {
         let answer = get(&router, missing);
         assert!(answer.starts_with("HTTP/1.1 404") || answer.starts_with("HTTP/1.1 400"), "{missing}: {answer}");
@@ -233,10 +238,71 @@ fn only_the_src_and_href_that_name_an_asset_are_rewritten() {
 }
 
 #[test]
+fn each_picture_of_a_srcset_and_a_poster_is_rewritten() {
+    // Each `logo.png` below is one that a browser would load from `assets/`.
+    for html in [
+        "<img src=\"assets/img/logo.png\" srcset=\"assets/img/logo.png 1x, /assets/img/logo.png?v=2 2x\">",
+        "<source SRCSET='\n  ./assets/img/logo.png 640w,assets/img/logo.png\t1280w ,\r\n  assets/img/logo.png\r\n2x,assets/img/logo.png\x0c3x'>",
+        "<img srcset=\"assets/img/logo.png, assets/img/logo.png,, assets/img/logo.png 2x,\">",
+        "<source srcset=assets/img/logo.png><video poster=\"assets/img/logo.png\"></video><video poster=assets/img/logo.png>",
+        "<link rel=preload as=image imagesrcset=\"assets/img/logo.png 1x\" href=\"assets/img/logo.png\">",
+        "<img srcset=\"data:image/png;base64,AAAA 1x, assets/img/logo.png 2x\">",
+        "<video poster='  assets/img/logo.png?v=2\t'></video>",
+        "<video poster='assets/img/logo.png '></video>",
+    ] {
+        assert_eq!(page::rewrite(html, hashes, None).unwrap(), html.replace("logo.png", "logo.333.png"));
+    }
+    // A comma with no blank after it is part of the URL, and other sites' files and other attributes stay.
+    for html in [
+        "<img srcset=\"data:image/svg+xml,assets/img/logo.png 1x\"><img srcset=\"https://example.com/w_2,assets/img/logo.png 2x\">",
+        "<img srcset=\"\"><img srcset=\" , \"><img srcset><video poster=\"\"></video><video poster=\" \"></video>",
+        "<img data-srcset=\"assets/img/logo.png 2x\" alt=\"assets/img/logo.png 1x, assets/img/logo.png 2x\">",
+    ] {
+        assert_eq!(page::rewrite(html, hashes, None).unwrap(), html);
+    }
+}
+
+#[test]
+fn each_file_that_a_style_of_the_page_names_is_rewritten() {
+    // Each `logo.png` and `style.css` below is one that a browser would load from `assets/`.
+    for html in [
+        "<p style=\"color:red;background:url(assets/img/logo.png)\">x</p>",
+        "<p STYLE='background:url( \"/assets/img/logo.png?v=2\" ), url(./assets/img/logo.png#a)'>x</p>",
+        "<p style=background:url(assets/img/logo.png)>x</p>",
+        "<p style=\"background:url(&quot;assets/img/logo.png&quot;),url(&#39;assets/img/logo.png&#39;)\">x</p>",
+        "<p style='background:url(&#34;assets/img/logo.png&#34;),url(&apos;assets/img/logo.png&apos;)'>x</p>",
+        "<p style=\"background:url(&#x22;assets/img/logo.png&#x22;),url(&#x27;assets/img/logo.png&#x27;)\">x</p>",
+        "<style>@import \"assets/style.css\";\n@font-face { src: url('/assets/img/logo.png') }</style><p>\u{e9}</p>",
+        "<Style media=print>/* \u{e9} */ p { background: image-set(\"assets/img/logo.png\" 1x, url(assets/img/logo.png) 2x) }</STYLE>",
+        "<style>p { background: url(assets/img/logo.png) }",
+    ] {
+        let want = html.replace("logo.png", "logo.333.png").replace("style.css", "style.222.css");
+        assert_eq!(page::rewrite(html, hashes, None).unwrap(), want);
+    }
+    // Names in a comment, a string or other attributes, files of other places, and a script's text stay.
+    for html in [
+        "<style>/* url(assets/gone.png) */ p::before { content: \"url(assets/gone.png)\" }</style>",
+        "<p style=\"background:url(img/assets/gone.png),url(https://example.com/assets/gone.png),url(#a)\" data-style=\"background:url(assets/gone.png)\">",
+        "<p style>x</p><p style=\"\">y</p><style>p { background: url(img/a\\ b.png) }</style><p>url(assets/gone.png)</p><style/>",
+        "<script>const s = 'url(assets/gone.png)';</script>",
+    ] {
+        assert_eq!(page::rewrite(html, hashes, None).unwrap(), html);
+    }
+    let escaped = page::rewrite("<style>p { background: url(assets/img/l\\6fgo.png) }</style>", hashes, None).unwrap_err();
+    assert!(escaped.contains("assets/img/logo.png in a style with an escape"), "{escaped}");
+}
+
+#[test]
 fn a_page_that_names_a_missing_asset_is_an_error() {
     let error = page::rewrite("<script src=\"assets/gone.js\"></script>", hashes, None).unwrap_err();
     assert!(error.contains("assets/gone.js"), "{error}");
     assert!(page::rewrite("<img src=/assets/gone.png>", hashes, None).is_err());
+    assert!(page::rewrite("<img srcset=\"assets/img/logo.png 1x, assets/gone.png 2x\">", hashes, None).is_err());
+    assert!(page::rewrite("<video poster=assets/gone.png>", hashes, None).is_err());
+    assert!(page::rewrite("<p style=\"background:url(assets/gone.png)\">", hashes, None).is_err());
+    let error = page::rewrite("<p style=\"background:url('assets/&quot;\u{e9}\u{e9}\u{e9}\u{e9}.png')\">", hashes, None).unwrap_err();
+    assert!(error.contains("assets/&quot;\u{e9}\u{e9}\u{e9}\u{e9}.png, which"), "{error}");
+    assert!(page::rewrite("<style>@import url(assets/gone.css);</style>", hashes, None).is_err());
     assert!(page::rewrite("<a href=\"assets/\">folder</a>", hashes, None).is_ok());
 }
 
@@ -328,6 +394,76 @@ fn the_reload_script_goes_before_the_last_body_end() {
     assert_eq!(watch::inject("bare", "12ab"), format!("bare{tag}"));
 }
 
+/// As much of a browser as the reload script asks for: a page at `address`
+/// whose body is one text, with four style sheets. `tell` is the server's event.
+const BROWSER: &str = r#"
+const links = ["/assets/style.css?t=1", "/assets/my%20style.css", "/assets/100%.css", "/assets/%C3%A9t%C3%A9.css"].map((path) => ({ href: "http://127.0.0.1" + path }));
+const said = [];
+const heard = {};
+let text = "one";
+globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1 };
+const body = (data) => ({ nodeType: 3, nodeName: "text", childNodes: [], data });
+globalThis.document = { currentScript: { dataset: { seen: "12ab" } }, body: body(text), querySelectorAll: () => links };
+globalThis.location = { pathname: address, reload: () => said.push("reload") };
+globalThis.fetch = async () => ({ text: async () => text });
+globalThis.DOMParser = class { parseFromString(data) { return { body: body(data) }; } };
+globalThis.EventSource = class { addEventListener(type, listener) { heard[type] = listener; } };
+const settle = () => new Promise((done) => setTimeout(done, 5));
+const tell = async (type, data) => {
+  const before = links.map((link) => link.href);
+  text = "two";
+  await heard[type]({ data });
+  links.forEach((link, i) => link.href !== before[i] && said.push("swap " + new URL(link.href).pathname));
+  if (document.body.data === "two") said.push("patch");
+  console.log(`${type} ${data}: ${said.splice(0).join(", ") || "nothing"}`);
+  document.body.data = "one";
+};
+"#;
+
+/// Runs the reload script in Node.
+fn told(address: &str, events: &[(&str, &str)]) -> String {
+    let dir = folder("told");
+    let mut program = format!("const address = {address:?};\n{BROWSER}{}(async () => {{\nawait settle();\n", watch::RELOAD_JS);
+    for (event, path) in events {
+        program.push_str(&format!("await tell({event:?}, {path:?});\n"));
+    }
+    program.push_str("})();\n");
+    fs::write(dir.join("told.js"), program).unwrap();
+    let run = std::process::Command::new("node").arg(dir.join("told.js")).output().expect("node runs (the stack tests need Node.js)");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    String::from_utf8(run.stdout).unwrap()
+}
+
+#[test]
+fn an_edited_sheet_or_page_shows_whatever_its_name_and_however_it_is_loaded() {
+    let events = [
+        ("style", "assets/style.css"),
+        ("style", "assets/my style.css"),
+        ("style", "assets/100%.css"),
+        // On the disk of a Mac an accent can be a character of its own; the address has `é` as one.
+        ("style", "assets/e\u{301}te\u{301}.css"),
+        // No link names it: another sheet may import it.
+        ("style", "assets/base.css"),
+        ("markup", "index.html"),
+        ("markup", "our team.html"),
+    ];
+    let shown = told("/our%20team.html", &events);
+    let want = [
+        "style assets/style.css: swap /assets/style.css",
+        "style assets/my style.css: swap /assets/my%20style.css",
+        "style assets/100%.css: swap /assets/100%.css",
+        "style assets/e\u{301}te\u{301}.css: swap /assets/%C3%A9t%C3%A9.css",
+        "style assets/base.css: reload",
+        "markup index.html: nothing",
+        "markup our team.html: patch",
+    ];
+    assert_eq!(shown.lines().collect::<Vec<_>>(), want);
+    for (address, file) in [("/%C3%A9quipe.html", "e\u{301}quipe.html"), ("/e%CC%81quipe.html", "\u{e9}quipe.html")] {
+        let shown = told(address, &[("markup", file), ("markup", "equipe.html")]);
+        assert_eq!(shown, format!("markup {file}: patch\nmarkup equipe.html: nothing\n"));
+    }
+}
+
 #[test]
 fn serve_streams_each_change_and_never_watches_dot_files_or_dist() {
     let dir = folder("watch");
@@ -378,6 +514,20 @@ impl Write for Closing {
     fn flush(&mut self) -> io::Result<()> {
         self.begun()
     }
+}
+
+#[test]
+fn serve_names_the_address_that_is_taken_and_the_folder_that_is_not_there() {
+    let dir = folder("serve-names");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let error = run::serve(&dir, port).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    assert!(error.to_string().starts_with(&format!("cannot listen on 127.0.0.1:{port}: ")), "{error}");
+    let gone = dir.join("gone");
+    let error = run::serve(&gone, port).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert!(error.to_string().starts_with(&format!("{}: ", gone.display())), "{error}");
 }
 
 #[test]

@@ -6,9 +6,11 @@
 use crate::engine::{self, Output, Tables};
 use crate::file::{self, MAGIC};
 use crate::parse::{self, MAX_DEPTH};
+use crate::print::print;
 use crate::store::Database;
 use crate::value::Value;
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -802,5 +804,69 @@ fn a_link_that_the_system_refuses_to_follow_is_refused() {
     let guarded = fs::read_to_string("/proc/sys/fs/protected_symlinks").is_ok_and(|on| on.trim() == "1");
     if planted && guarded {
         assert!(Database::open(&link).is_err(), "another user's link was followed");
+    }
+}
+
+#[test]
+fn a_short_row_after_a_long_one_keeps_empty_cells_and_no_tail() {
+    let output = Output {
+        columns: vec!["name".into(), "count".into(), "note".into()],
+        rows: vec![vec![text("café\t東京"), int(i64::MIN), text("first\nline")], vec![text(""), int(0), text("")]],
+        changed: 0,
+    };
+    let mut out = Vec::new();
+    print(&output, &mut out).unwrap();
+    assert_eq!(out, "name\tcount\tnote\ncafé 東京\t-9223372036854775808\tfirst line\n\t0\t\n".as_bytes());
+}
+
+/// A reader that goes, or a disk that is full, once it has this many bytes. With `late` it only says so at the flush.
+struct Ends {
+    left: usize,
+    kind: ErrorKind,
+    late: bool,
+    got: Vec<u8>,
+    over: bool,
+}
+
+impl Write for Ends {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        assert!(!self.over, "written to after it failed");
+        let n = buf.len().min(self.left - self.got.len());
+        if n == 0 && !self.late {
+            self.over = true;
+            return Err(self.kind.into());
+        }
+        self.got.extend_from_slice(&buf[..n]);
+        Ok(if self.late { buf.len() } else { n })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.late { Err(self.kind.into()) } else { Ok(()) }
+    }
+}
+
+#[test]
+fn an_answer_is_printed_a_row_a_line_and_only_a_reader_that_has_gone_is_no_error() {
+    let output = Output {
+        columns: vec!["id".into(), "a\tb\u{7}".into()],
+        rows: vec![vec![int(1), text("x\ny\r\u{9b}\u{1b}[2J")], vec![int(2), Value::Null]],
+        changed: 3,
+    };
+    let whole = b"id\ta b\\u{7}\n1\tx y\\r\\u{9b}\\u{1b}[2J\n2\tNULL\n3 rows changed\n";
+    let mut out = Vec::new();
+    print(&output, &mut out).unwrap();
+    assert_eq!(out, whole);
+    let mut out = Vec::new();
+    print(&Output { columns: vec![], rows: vec![], changed: 2 }, &mut out).unwrap();
+    print(&Output { columns: vec!["id".into()], rows: vec![], changed: 0 }, &mut out).unwrap();
+    assert_eq!(out, b"2 rows changed\nid\n");
+    for left in 0..whole.len() {
+        for late in [false, true] {
+            let mut gone = Ends { left, kind: ErrorKind::BrokenPipe, late, got: Vec::new(), over: false };
+            assert!(print(&output, &mut gone).is_ok(), "gone after {left} bytes");
+            assert_eq!(gone.got, whole[..left]);
+            let mut full = Ends { left, kind: ErrorKind::StorageFull, late, got: Vec::new(), over: false };
+            assert_eq!(print(&output, &mut full).unwrap_err().kind(), ErrorKind::StorageFull, "full after {left} bytes");
+        }
     }
 }

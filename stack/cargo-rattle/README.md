@@ -711,6 +711,11 @@ A `fixed` or a `loose` counts only once a trial proof of just its helpers succee
 `False` to prove are refused. The compiler prints only the first 100 errors; when it leaves some out, the command asks
 again in smaller portions.
 
+When trying concrete inputs and outcomes, `strength` tries small integers and numbers from the function's
+own clauses. For instance, `requires { status ≡ Some 73 }` suggests trying `Some(73)` even if another
+function lists a dozen other numbers first. The search is bounded; finding no such input isn't a proof
+that the preconditions are impossible.
+
 **Examples.** For an integer result, `--examples` looks for up to three allowed answers and one that the
 contract rules out, all on the same input. For example, `x ≤ result` and `result ≤ 7` allow 5, 6 and 7 at
 `x = 5`. To rule out 0, a caller has to **prove** that the result cannot be 0. Failing to prove that 0 is

@@ -50,7 +50,10 @@ impl<H> Router<H> {
     }
 
     /// Adds a route. In `pattern`, a segment `:name` matches any one
-    /// non-empty segment and binds it to `name`.
+    /// non-empty segment and binds it to `name`. Any other segment matches
+    /// itself. One with a space or a letter beyond ASCII also matches what a
+    /// browser sends for it: `/café` takes `/caf%C3%A9`. The path of the
+    /// request stays as it was sent.
     ///
     /// A last segment `*name` matches the rest of the path: one or more
     /// non-empty segments, each percent decoded, bound to `name` with `/`
@@ -149,6 +152,7 @@ fn matches(pattern: &[Segment], segments: &[&str]) -> Option<Vec<(String, String
     for (want, have) in pattern.iter().zip(segments) {
         match want {
             Segment::Literal(literal) if literal == have => {}
+            Segment::Literal(literal) if is_escaped(literal, have) => {}
             Segment::Literal(_) => return None,
             Segment::Param(_) if have.is_empty() => return None,
             Segment::Param(name) => params.push((name.clone(), percent_decode(have)?)),
@@ -167,6 +171,20 @@ fn matches(pattern: &[Segment], segments: &[&str]) -> Option<Vec<(String, String
         params.push((name.clone(), decoded.join("/")));
     }
     Some(params)
+}
+
+/// Whether `have` is `literal` as it has to be sent: a target is visible
+/// ASCII, so every other byte comes as `%` and two capital hex digits. Nothing
+/// more is decoded, so a route is sent in one way only, and a check of the
+/// path in front of the router can't be passed by with `/%61dmin`.
+fn is_escaped(literal: &str, have: &str) -> bool {
+    let mut have = have.bytes();
+    literal.bytes().all(|b| {
+        if b.is_ascii_graphic() {
+            return have.next() == Some(b);
+        }
+        format!("%{b:02X}").bytes().all(|b| have.next() == Some(b))
+    }) && have.next().is_none()
 }
 
 /// `%41` → `A`. None when a `%` is not followed by two hex digits or the

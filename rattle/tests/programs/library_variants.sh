@@ -202,7 +202,7 @@ check_vectors() {
         vec-editing-impl-Vec-T-A-try_reserve vec-growing-impl-Vec-T-A-{insert_mut,try_reserve_exact} \
         vec-copying-impl-Vec-T-resize_with_copies \
         vec-removing-{deduped,retained-loose-preserved} vec-growing-impl-Vec-T-A-extend_from_within-closure-1-FnOnce-call_once \
-        vec-removing-impl-Vec-T-A-pop_if vec-drain-impl-Drop-for-Drain-a-T-drop \
+        vec-removing-impl-Vec-T-A-pop_if{,-returns-clause-changes} vec-drain-impl-Drop-for-Drain-a-T-drop \
         vec-extending-extended{,-loop-items-preserved} \
         vec-editing-impl-Vec-T-A-{push_mut-returns{,-clause-writes_back},remove,swap_remove-returns{,-clause-rest}} \
         vec-editing-impl-Vec-T-A-{split_off,append} \
