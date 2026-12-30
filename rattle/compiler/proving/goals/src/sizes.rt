@@ -87,6 +87,9 @@ impl<'a> Plan<'a> {
         let own = terms.scope.own();
         let target = terms.scope.evaluate(owner.self_ty(), &own).ok()?;
         let data = target.as_data()?;
+        // A model can break a recursive cycle without providing a structural induction.
+        // Require the same ring that emits the size in the contracts.
+        statements::Ring::of(data)?;
         let mut size = statements::Library::Contracts
             .cite(ty.path(), "size")
             .at_levels(vec![Level::number(0)]);
