@@ -143,7 +143,7 @@ impl<'a> Builder<'a> {
         };
 
         let mut size = if let Some(callee) = self.plan.callee(planned.id())
-            && self.plan.derived_eq_size(planned, &callee).is_some()
+            && self.plan.derived_size(planned, &callee).is_some()
         {
             self.at_levels_of(called.function, planned.cite(Library::Given, "size"))
         } else {

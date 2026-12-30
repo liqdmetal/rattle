@@ -59,7 +59,7 @@ fn state_size(plan: &Plan<'_>, headers: &Headers, function: &Planned, given: &mu
         let location = headers.locations.get(&function.id()).copied();
         if plan.in_invariants.contains(&name) {
             given.define(&format!("{name}-type"), Term::UniverseOfBody, ty, location);
-        } else if let Some(body) = plan.derived_eq_size(function, callee) {
+        } else if let Some(body) = plan.derived_size(function, callee) {
             given.define(&name, ty, body, location);
         }
     }

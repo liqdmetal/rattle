@@ -24,7 +24,7 @@ impl<'a> Plan<'a> {
         callee: &Callee<'_>,
         offer: Offer,
     ) -> Result<Term, Error> {
-        let written = match self.derived_eq_size(function, callee) {
+        let written = match self.derived_size(function, callee) {
             Some(_) => function.cite(Library::Given, "size"),
             None => function.cite(Library::Invariants, "size"),
         };
@@ -51,19 +51,25 @@ impl<'a> Plan<'a> {
         )
     }
 
-    /// For a recursive derive, the induction already defines the
-    /// size of a value. Use the left operand unless the author gave a size.
-    pub fn derived_eq_size(&self, function: &Planned, callee: &Callee<'_>) -> Option<Term> {
+    /// For a recursive derive of `PartialEq::eq`, `Clone::clone` or `Drop::drop`,
+    /// the induction already defines the size of a value. Use the receiver's
+    /// structural size unless the author gave a size.
+    pub fn derived_size(&self, function: &Planned, callee: &Callee<'_>) -> Option<Term> {
         if self.in_invariants.contains(&format!("{}-size", function.name())) {
             return None;
         }
         let OwnerRef::Impl(owner) = callee.function.owner() else {
             return None;
         };
-        if owner.get().origin() != Origin::Derived
-            || owner.with_trait()?.bound.of.item().lang() != Some(LangItem::PartialEq)
-            || callee.function.item().name() != "eq"
-        {
+        if owner.get().origin() != Origin::Derived {
+            return None;
+        }
+        let lang = owner.with_trait()?.bound.of.item().lang()?;
+        let name = callee.function.item().name();
+        if !matches!(
+            (lang, name),
+            (LangItem::PartialEq, "eq") | (LangItem::Clone, "clone") | (LangItem::Drop, "drop")
+        ) {
             return None;
         }
         let Head::Named(id) = owner.item().get().self_head()? else {
@@ -79,8 +85,20 @@ impl<'a> Plan<'a> {
         let mut terms = Terms::new(callee.function.item()).ok()?;
         let binders = terms.bind(Selection::Plain, 0).ok()?;
         let own = terms.scope.own();
-        let receiver = terms.signature(callee.function, &own).ok()?.into_iter().nth(1)?;
-        let (_, target) = target_of(&receiver)?;
+        let parameters: Vec<_> = terms
+            .signature(callee.function, &own)
+            .ok()?
+            .into_iter()
+            .skip(1)
+            .collect();
+        let target = match (lang, parameters.as_slice()) {
+            (LangItem::PartialEq, [receiver, _]) | (LangItem::Clone, [receiver]) => {
+                let (_, target) = target_of(receiver)?;
+                target
+            }
+            (LangItem::Drop, [receiver]) => receiver.clone(),
+            _ => return None,
+        };
         let data = target.as_data()?;
         let mut size = statements::Library::Contracts
             .cite(ty.path(), "size")
@@ -95,8 +113,19 @@ impl<'a> Plan<'a> {
                 size = size.apply(terms.value_type(&arg).ok()?);
             }
         }
-        let left = Term::project(Term::Innermost(1), "now");
-        Some(binders.lambdas(Term::lambda("left", Term::lambda("right", size.apply(left)))))
+        let body = match lang {
+            LangItem::PartialEq => {
+                let left = Term::project(Term::Innermost(1), "now");
+                Term::lambda("left", Term::lambda("right", size.apply(left)))
+            }
+            LangItem::Clone => {
+                let this = Term::project(Term::Innermost(0), "now");
+                Term::lambda("self", size.apply(this))
+            }
+            LangItem::Drop => Term::lambda("self", size.apply(Term::Innermost(0))),
+            _ => return None,
+        };
+        Some(binders.lambdas(body))
     }
 
     /// The name of a type's lemma, if `Invariants.antt` has it.

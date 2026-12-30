@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Derived equality takes its size from the left tree. Only Drop and Clone give sizes.
+//! Derived equality, cloning and dropping all use the structural size of the tree.
 
 #![total]
 
