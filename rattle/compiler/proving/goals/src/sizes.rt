@@ -85,20 +85,7 @@ impl<'a> Plan<'a> {
         let mut terms = Terms::new(callee.function.item()).ok()?;
         let binders = terms.bind(Selection::Plain, 0).ok()?;
         let own = terms.scope.own();
-        let parameters: Vec<_> = terms
-            .signature(callee.function, &own)
-            .ok()?
-            .into_iter()
-            .skip(1)
-            .collect();
-        let target = match (lang, parameters.as_slice()) {
-            (LangItem::PartialEq, [receiver, _]) | (LangItem::Clone, [receiver]) => {
-                let (_, target) = target_of(receiver)?;
-                target
-            }
-            (LangItem::Drop, [receiver]) => receiver.clone(),
-            _ => return None,
-        };
+        let target = terms.scope.evaluate(owner.self_ty(), &own).ok()?;
         let data = target.as_data()?;
         let mut size = statements::Library::Contracts
             .cite(ty.path(), "size")
