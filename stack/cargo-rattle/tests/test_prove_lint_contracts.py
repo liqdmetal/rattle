@@ -119,6 +119,17 @@ class TestWarningsWarn(ContractLintBase):
         self.assertEqual(finished["errors"], 0)
         self.assertEqual(finished.get("contract_warnings"), 1)
 
+    def test_json_keeps_the_place_after_a_contract_warning_note(self):
+        pkg = self.library()
+        self.WEAK_WARNING = self.WEAK_WARNING.replace(
+            " -->", "note: this bound conflicts with an earlier one\n -->")
+        self.patch_exec(self.say_warnings)
+        status, out, err = self.prove(pkg, "--message-format", "json")
+        self.assertEqual(status, 0, err)
+        warning, = [row for row in self.json_lines(out) if row.get("severity") == "warning"]
+        self.assertEqual((warning["file"], warning["line"], warning["column"]), ("src/lib.rt", 3, 16))
+        self.assertIn("note: this bound conflicts", warning["rendered"])
+
     def test_refused_proof_still_strips_nothing_to_warn_note(self):
         pkg = self.library()
         original = self.exec.__call__

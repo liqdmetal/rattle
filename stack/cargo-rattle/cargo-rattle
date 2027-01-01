@@ -15714,10 +15714,12 @@ def _parse_block(lines):
     if code is None and lint:
         code = lint.group(2)
     place, at = None, 1
-    found = _BLOCK_PLACE.match(lines[1]) if len(lines) > 1 else None
+    # Contract lints can explain a warning before showing its source excerpt.
+    start = 2 if severity == "warning" and len(lines) > 1 and lines[1].startswith("note: ") else 1
+    found = _BLOCK_PLACE.match(lines[start]) if len(lines) > start else None
     if found:
         place = (found.group(1), int(found.group(2)), int(found.group(3)))
-        at = 2
+        at = start + 1
         while at < len(lines) and _BLOCK_GUTTER.match(lines[at]):
             at += 1
     body = [ln[4:] if ln.startswith("    ") else ln for ln in lines[at:]]
