@@ -196,17 +196,24 @@ class Generate(unittest.TestCase):
 
         seed = next(s for s in range(100) if "loopdrops" in generate.Generator(s).features)
         source = generate.generate(seed, ["loopdrops"])
-        header, *seen = trace(source)
-        first, second = map(int, header.split()[1:])
+        clean = trace(source)
+        first, second = map(int, clean[0].split()[1:])
         self.assertNotEqual(first, second)
-        rows = ["enter row 0", *(f"leave {20 + j}" for j in range(first + 1)), "leave 10",
-                "enter row 1", *(f"leave {24 + j}" for j in range(second + 1)), "leave 11"]
-        self.assertEqual(seen, [*rows, "after rows", "leave 0", "left rows false",
-                                *rows, "leave 0", "left rows true"])
-        # The fault drops all the same values, but in the wrong order.
+        start = ["enter row 0", *(f"leave {20 + j}" for j in range(first + 1))]
+        rest = ["leave 10", "enter row 1", "leave 24", "leave 25", "leave 26", "leave 27", "leave 41", "leave 11",
+                "enter row 2", *(f"leave {28 + j}" for j in range(second + 1)), "leave 12"]
+
+        def expected(*extra):
+            rows = [*start, *extra, *rest]
+            return [clean[0], *rows, "after rows", "leave 0", "left rows false", *rows, "leave 0", "left rows true"]
+
+        self.assertEqual(clean, expected())
+        # A break reaches the declaration after the cell loop on row 0 as well.
+        self.assertEqual(trace(plant.wrong_row_exit(source)), expected("leave 40"))
+        # The other fault drops all the same values, but in the wrong order.
         wrong = trace(plant.early_row_drop(source))
-        self.assertCountEqual(wrong, [header, *seen])
-        self.assertNotEqual(wrong, [header, *seen])
+        self.assertCountEqual(wrong, clean)
+        self.assertNotEqual(wrong, clean)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_compound_assignment_selects_the_place_once_in_the_right_order(self):

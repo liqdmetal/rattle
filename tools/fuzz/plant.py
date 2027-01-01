@@ -149,6 +149,11 @@ def early_row_drop(text):
     return text.replace("if i == 0 { continue 'rows; }", "if i == 0 { drop(_row_mark); continue 'rows; }")
 
 
+def wrong_row_exit(text):
+    """Break out of the cell loop instead of continuing the row loop."""
+    return text.replace("if i == 0 { continue 'rows; }", "if i == 0 { break; }")
+
+
 def early_place(text):
     """Choose the destination before evaluating the RHS even for two primitive integers."""
     return text.replace("row[at] += { at = end; change };", "row[at] += { at = end; &change };")
@@ -220,6 +225,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "forgotten_guard": ("guards", forgotten_guard),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),
           "early_row_drop": ("loopdrops", early_row_drop),
+          "wrong_row_exit": ("loopdrops", wrong_row_exit),
           "early_place": ("places", early_place), "late_generic_place": ("places", late_generic_place),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),
           "missing_drop": ("drop", missing_drop), "swapped_scrutinees": ("patterns", swapped_scrutinees),

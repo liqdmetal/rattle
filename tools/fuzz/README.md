@@ -108,7 +108,7 @@ same list a seed gives the same program again. `generate.py` has the list, `FEAT
 | `cleanup` | Move two fields out of a tuple and build another tuple with two `?` expressions. Run both early exits and the successful path. Each destructor prints the id of its value, including the fields left behind. |
 | `places` | Change the index on the right of `+=`. With two integers the right side comes first. With a borrowed integer or a generic `AddAssign` bound the place comes first, even when the type argument is the same integer. Print every call to `IndexMut` and the final array. |
 | `async` | Poll a pinned future by hand. Cancel it before polling, at each suspension and finally let it finish. Compare writes through a borrow, the return value and the order in which a capture and a local are dropped. |
-| `loopdrops` | Leave nested loops with a labeled `continue`, then a labeled `break` or a return. Print when each cell, row and function local drops. Only the break reaches the statement after the loops. |
+| `loopdrops` | Continue the outer loop, finish one row normally, then break out of both loops or return. Only the completed row drops a local declared after the inner loop. |
 | `ends` | Alternate `nth` and `nth_back` on inclusive ranges at both `i8` limits and across the Unicode surrogate gap. Read the last item from the back and check both ends after exhaustion and an overshoot. |
 | `guards` | Match an owned `String` with two guards that record which arms were tried. Let each arm win in turn. A rejected arm must keep the write but leave the string for the next arm. |
 
@@ -134,7 +134,7 @@ faults. It says nothing about how many faults a Rattle release has.
   `b * (a + n)` into `b * a + n`. Two cleanup faults lose a temporary on early return or swap the
   destruction order of two operands. Two async faults drop a capture too soon or lose a write on resumption.
   Two range faults repeat the last item or leave an iterator live after a reverse overshoot. A guard fault loses a write on fallthrough.
-  A loop fault releases a row before its last cell on a labeled `continue`.
+  Two loop faults release a row before its last cell or turn a labeled `continue` into an inner `break`.
   Two assignment faults select a place too early or too late. The other nine faults narrow an `f64` initializer, capture a value late,
   omit a destructor, swap the operands of
   a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a
