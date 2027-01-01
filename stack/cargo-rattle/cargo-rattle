@@ -14854,6 +14854,9 @@ class Prove:
             if not base.is_dir():
                 die("%s is not a folder" % base)
             for dirpath, dirnames, names in self.walk_inputs(base):
+                # Report the same first error on every disk. os.walk visits subfolders in the order we leave them.
+                dirnames.sort()
+                names.sort()
                 for name in dirnames + names:
                     path = Path(dirpath) / name
                     if path.is_symlink():

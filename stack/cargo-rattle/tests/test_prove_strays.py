@@ -193,6 +193,20 @@ class Strays(test_prove.ProveBase):
         self.assertEqual(status, 1, err)
         self.assertIn("file for Bazel", err)
 
+    def test_the_first_bad_proof_file_is_independent_of_directory_order(self):
+        pkg = self.lib({"proofs/a/first.rt": "", "proofs/a/second.rt": "", "proofs/b/other.rt": ""})
+
+        def backwards(base):
+            for parent, dirs, files in cargo_rattle._walk_all(base):
+                dirs.sort(reverse=True)
+                files.sort(reverse=True)
+                yield parent, dirs, files
+
+        with mock.patch.object(cargo_rattle.Prove, "walk_inputs", side_effect=backwards):
+            status, _, err = self.prove(pkg)
+        self.assertEqual(status, 1, err)
+        self.assertIn(str(Path("proofs/a/first.rt")), err)
+
     def test_names_that_differ_only_in_case_are_refused(self):
         pkg = self.lib({"proofs/Lib.antt": "-- p\n"})
         write(pkg / "crates/sift/proofs/LIB.ANTT", "-- other\n")
@@ -201,7 +215,7 @@ class Strays(test_prove.ProveBase):
             self.skipTest("this disk ignores case: the two are one file here")
         status, _, err = self.prove(pkg)
         self.assertEqual(status, 1, err)
-        self.assertIn("differ only in upper and lower case", err)
+        self.assertIn("proofs/LIB.ANTT and proofs/Lib.antt differ only in upper and lower case", err)
         self.assertNotIn("Proved", err)
 
     def test_two_modules_that_differ_only_in_case_are_refused(self):
