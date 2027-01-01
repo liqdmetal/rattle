@@ -40,7 +40,7 @@ BASE_FEATURES = ["ints", "intops", "floats", "refs", "slices", "strings", "fmt",
 # program that it made before they existed.
 EDGE_FEATURES = ["shifts", "casts", "tryops", "flow", "exits"]
 MORE_FEATURES = ["recenums", "wheres", "implargs", "updates", "threads"]  # the next five, drawn from `more_rng` in the same way
-FEATURES = BASE_FEATURES + EDGE_FEATURES + MORE_FEATURES + ["niches", "macros", "cleanup", "places", "async", "ends", "guards"]
+FEATURES = BASE_FEATURES + EDGE_FEATURES + MORE_FEATURES + ["niches", "macros", "cleanup", "letdrops", "places", "async", "ends", "guards"]
 FLOAT_KINDS = ["flet", "fassign", "fcompound", "fprint", "fif", "fto"]
 REFS_KINDS = ["rscalar", "rarray", "rstruct", "rswap"]
 SLICE_KINDS = ["sread", "swrite", "spattern", "sdestructure"]
@@ -243,6 +243,9 @@ class Generator(Floats, Refs, Text, Closures, Counted, Traits, Effects, Unsafe, 
         self.cleanup_rng = random.Random(f"cleanup-{seed}")
         if not self.risky and self.cleanup_rng.random() < FEATURE_P:
             taken.add("cleanup")
+        self.letdrops_rng = random.Random(f"letdrops-{seed}")
+        if not self.risky and self.letdrops_rng.random() < FEATURE_P:
+            taken.add("letdrops")
         self.place_rng = random.Random(f"places-{seed}")
         if self.place_rng.random() < FEATURE_P:
             taken.add("places")
@@ -338,6 +341,8 @@ class Generator(Floats, Refs, Text, Closures, Counted, Traits, Effects, Unsafe, 
             lines += self.macros(scope)
         if "cleanup" in self.features:
             lines += self.cleanup(scope)
+        if "letdrops" in self.features:
+            lines += self.let_drops()
         if "places" in self.features:
             lines += self.places(scope, self.place_rng.choice(NARROW))
         if "async" in self.features:

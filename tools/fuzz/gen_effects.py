@@ -1,7 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
-"""The groups `drop`, `cleanup`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
+"""The groups `drop`, `cleanup`, `letdrops`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
 in which order operands are evaluated, what constants and statics hold, and what the standard collections do."""
 
 
@@ -72,6 +72,37 @@ class Effects:
         var, _, _ = rng.choice(scope.scalars)
         return ["for stop in 0u8..3 {", f"    let packed = pack({var} as u32 & 255, stop);",
                 '    println!("packed {} {:?}", stop, packed);', "}"]
+
+    def let_drops(self):
+        # An unmatched temporary drops before the else block. A named pair
+        # survives into it. On success only the Ok payload moves into x.
+        if self.letdrops_rng.choice([True, False]):
+            ty, pair, pattern = "(Result<LetDrop, LetDrop>, LetDrop)", "(item, LetDrop(3))", "(Ok(x), _)"
+        else:
+            ty, pair, pattern = "(LetDrop, Result<LetDrop, LetDrop>)", "(LetDrop(3), item)", "(_, Ok(x))"
+        items = [
+            "struct LetDrop(u8);",
+            'impl Drop for LetDrop { fn drop(&mut self) { println!("let drop {}", self.0); } }',
+            "#[inline(never)]",
+            f"fn let_pair(ok: bool) -> {ty} {{",
+            "    let item = if ok { Ok(LetDrop(1)) } else { Err(LetDrop(2)) };",
+            f"    {pair}",
+            "}",
+        ]
+        for name, value in [("let_temp", "let_pair(ok)"), ("let_named", "named_pair")]:
+            items += ["#[inline(never)]", f"fn {name}(ok: bool) {{", "    let _root = LetDrop(0);"]
+            if name == "let_named":
+                items.append("    let named_pair = let_pair(ok);")
+            items += [f"    let {pattern} = {value} else {{",
+                      "        let _failed = LetDrop(4);",
+                      '        println!("let else");',
+                      "        return;",
+                      "    };",
+                      '    println!("let body {}", x.0);', "}"]
+        self.reg("letdrops", items)
+        return ["for ok in [false, true] {",
+                '    println!("let temp {}", ok);', "    let_temp(ok);",
+                '    println!("let named {}", ok);', "    let_named(ok);", "}"]
 
     def suspensions(self, scope):
         # Stop a fresh future at every poll boundary, including before the first

@@ -108,6 +108,19 @@ def missing_drop(text):
     return text.replace('impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }', '')
 
 
+def held_wildcard(text):
+    """Keep the ignored field of a temporary alive until the end of the block."""
+    for pattern in ("(Ok(x), _)", "(_, Ok(x))"):
+        suffix = " = let_pair(ok) else"
+        text = text.replace(pattern + suffix, pattern.replace("_", "_held") + suffix)
+    return text
+
+
+def early_let_drop(text):
+    """On failure, drop a named pair as early as a temporary."""
+    return text.replace("= named_pair else {", "= named_pair else { drop(named_pair);")
+
+
 def leaked_operand(text):
     """Lose the already constructed operand when the second `?` returns early."""
     return text.replace("parcel(n + 6, stop != 1)?",
@@ -211,6 +224,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "captured_macro_argument": ("macros", captured_macro_argument),
           "ungrouped_macro_argument": ("macros", ungrouped_macro_argument),
           "leaked_operand": ("cleanup", leaked_operand), "reversed_operands": ("cleanup", reversed_operands),
+          "held_wildcard": ("letdrops", held_wildcard), "early_let_drop": ("letdrops", early_let_drop),
           "lost_resume_write": ("async", lost_resume_write), "early_release": ("async", early_release),
           "forgotten_guard": ("guards", forgotten_guard),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),

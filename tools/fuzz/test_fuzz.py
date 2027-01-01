@@ -117,6 +117,7 @@ class Generate(unittest.TestCase):
               "niches": ("type Slot = Option<Option<std::num::NonZero", "Some(None) =>", "show_slot(slot.take())"),
               "macros": ("macro_rules! weighted_sum", "$($term:expr),+", "weighted_sum!(base; base "),
               "cleanup": ("struct Parcel", "let moved = parts.", "parcel(n + 7, stop != 2)?"),
+              "letdrops": ("struct LetDrop", "= let_pair(ok) else", "= named_pair else"),
               "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
               "ends": ("let center = ends.next_back()", "ends.nth_back(", "short.nth_back("),
               "guards": ("fn try_arm(", "if try_arm(&mut log", "(3, s)"),
@@ -213,6 +214,31 @@ class Generate(unittest.TestCase):
         self.assertEqual(one[:2], ["1", first])
         self.assertEqual(two, ["2", first + second, one[2]])
         self.assertEqual(three, ["3", first + second, one[2]])
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_let_else_drops_a_temporary_before_the_else_block_but_keeps_a_named_pair(self):
+        def trace(source):
+            with tempfile.TemporaryDirectory() as work:
+                result = plant.rustc_run(work, source, "rustc")
+            self.assertEqual(result.status, 0)
+            return [line[4:] for line in result.out.decode().splitlines() if line.startswith("let ")]
+
+        programs = [generate.generate(s, ["letdrops"]) for s in range(60)]
+        for pattern, fields, bindings in [("(Ok(x), _)", ["drop 2", "drop 3"], ["drop 3", "drop 1"]),
+                                          ("(_, Ok(x))", ["drop 3", "drop 2"], ["drop 1", "drop 3"])]:
+            source = next(p for p in programs if pattern + " = let_pair(ok) else" in p)
+            # Failed patterns leave the tuple intact. The else block has its own local.
+            failure = ["else", "drop 4"]
+            temp = ["temp false", *fields, *failure, "drop 0"]
+            named = ["named false", *failure, *fields, "drop 0"]
+            moved = ["temp true", "drop 3", "body 1", "drop 1", "drop 0"]
+            kept = ["named true", "body 1", "drop 1", "drop 3", "drop 0"]
+            self.assertEqual(trace(source), temp + named + moved + kept)
+            early = ["named false", *fields, *failure, "drop 0"]
+            self.assertEqual(trace(plant.early_let_drop(source)), temp + early + moved + kept)
+            # Binding both fields makes them locals, dropped in reverse binding order.
+            held = ["temp true", "body 1", *bindings, "drop 0"]
+            self.assertEqual(trace(plant.held_wildcard(source)), temp + named + held + kept)
 
     def test_the_arguments_of_a_call_hide_no_name_of_the_state(self):
         # Seed 1760 passed a struct as `a4`, which hid the array `a4` that the next statement indexed (rustc: E0608).
