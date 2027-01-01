@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import sys
 import tarfile
 import tempfile
@@ -306,15 +307,25 @@ class Run(unittest.TestCase):
         self.assertEqual((code, failed(out)), (0, []), out)
 
     def test_the_package_itself_is_not_changed(self):
+        copy_package = pp.copy_package
+
+        def check_copy(package, copy):
+            copy_package(package, copy)
+            # Root can replace files in read-only folders, so check the mode directly.
+            for path in (copy, *copy.rglob("*")):
+                if path.is_dir():
+                    self.assertEqual(path.stat().st_mode & stat.S_IRWXU, stat.S_IRWXU, path)
+
         for name, broken in (("hard links", None), ("copies", OSError("another file system"))):
             with self.subTest(name):
                 folder = package(self.tmp.name, "honest")
-                self.addCleanup(lambda: [p.chmod(0o755) for p in (folder, *folder.rglob("*")) if p.is_dir()])
+                self.addCleanup(lambda folder=folder: [p.chmod(0o755) for p in (folder, *folder.rglob("*")) if p.is_dir()])
                 for p in sorted(folder.rglob("*"), reverse=True):  # as a package that is mounted read-only
                     p.chmod(0o555 if p.is_dir() else 0o444)
                 folder.chmod(0o555)
                 before = {p: (p.read_bytes(), p.stat().st_mode) for p in folder.rglob("*") if p.is_file()}
-                with mock.patch.object(pp.os, "link", side_effect=broken, wraps=None if broken else os.link):
+                with mock.patch.object(pp, "copy_package", check_copy), \
+                        mock.patch.object(pp.os, "link", side_effect=broken, wraps=None if broken else os.link):
                     self.assertEqual(run(folder)[0], 0)
                 self.assertEqual({p: (p.read_bytes(), p.stat().st_mode) for p in folder.rglob("*") if p.is_file()}, before)
 
