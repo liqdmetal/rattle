@@ -40,6 +40,28 @@ stops. Use `--rev main` to request the compiler for a local base branch explicit
 [build from source](../rattle/README.md#building-from-source). A compiler for the base can check your library
 edits; it does **not** include any changes you made to the compiler. This is for local work, not a release build.
 
+## Did a change to the checker lose a contract strength result?
+
+Run each version of `cargo-rattle strength --message-format json` on the same
+sources with the same options. Save stdout from two successful runs, then run
+this from the repository root.
+
+```sh
+python3 tools/contracts/compare_strength.py before.jsonl after.jsonl
+```
+
+The comparison matches functions by crate, file, line and name. Moving a
+function counts as removing it and adding another. Exit 1 asks for review if
+a function disappeared, a `fixed` or `loose` verdict changed, a function lost
+`#[total]`, or its reason for being loose on purpose changed. Exit 2 means the
+reports could not be compared, for example because one was empty or had
+duplicate entries. Otherwise the command exits 0.
+
+A previously `open` question can now have an answer, including `loose`.
+New functions and new answers are counted separately. Times and the choice
+of witness can vary. Use `strength --deny-loose` to reject unintended loose
+contracts in an application.
+
 ## Which caller proofs did my library change break?
 
 Use [callers.py](contracts/callers.py) on two trusted local trees and a Linux compiler package with its proof kit.
