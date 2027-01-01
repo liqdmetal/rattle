@@ -9,7 +9,7 @@
 
 One build at a time. A program that differs, that Rattle refuses, or that crashes the compiler is kept in OUT/seed-N/.
 Exit status: 0 no difference, 1 a difference or a compiler crash, 2 the run cannot be trusted (rustc refused a generated
-program, a build took too long, or nothing was compared).
+program, a program panicked unexpectedly, a build took too long, or nothing was compared).
 """
 import argparse
 import collections
@@ -81,12 +81,16 @@ def panic_of(err):
     return (None, found.group(1).strip()) if found else None
 
 
+def is_panic(reference):
+    # An explicit exit can also have status 101.
+    return reference.status == 101 and panic_of(reference.err) is not None
+
+
 def difference(reference, got, panic_statuses=RATTLE_PANIC):
     """What differs between rustc's run and Rattle's, beyond what is documented; None if nothing does."""
     if got.status is None:
         return "Rattle's program did not end in time"
-    panicked = reference.status == 101 and panic_of(reference.err) is not None
-    if panicked:
+    if is_panic(reference):
         if got.status not in panic_statuses:
             return f"exit status: rustc's program panicked, Rattle's ended with {got.status}"
         theirs, ours = panic_of(reference.err), panic_of(got.err)
@@ -182,8 +186,9 @@ def interpret(work, options, reference, notes):
 
 
 def run_seed(seed, options, levels):
-    """[(kind, level, detail)] for one seed. `kind`: same, differs, crashed, refused, slow, or generator."""
-    source = generate.generate(seed, options.features)
+    """[(kind, level, detail)] for one seed. `kind`: same, differs, crashed, refused, slow, generator, or unexpected."""
+    generator = generate.Generator(seed, options.features)
+    source = generator.program()
     results, notes = [], [f"seed {seed}"]
     with tempfile.TemporaryDirectory(prefix="rattle-fuzz-", ignore_cleanup_errors=True) as work:
         # Relative names: build.cmd refuses a path with a comma, and a panic's report names the file.
@@ -202,6 +207,11 @@ def run_seed(seed, options, levels):
             detail = built.err if reference is None else f"status {reference.status}".encode()
             keep(options.out, seed, source, notes + ["rustc's side failed:", detail.decode("utf-8", "replace")])
             return [("generator", "rustc", first_error(built))], False
+        # An unexpected panic is a generator fault, but still gives every comparison a reference.
+        panicked = is_panic(reference)
+        if panicked and not generator.risky:
+            results.append(("unexpected", "rustc", "panic"))
+            notes.append(reference.err.decode("utf-8", "replace"))
         for level in levels:
             program = f"rattle{''.join(c for c in level if c.isalnum())}{EXE}"
             command = [str(options.rattle), "p.rt", program] + LEVELS[level]
@@ -224,7 +234,7 @@ def run_seed(seed, options, levels):
             results.append((kind, "interp", detail))
     if any(kind != "same" for kind, _, _ in results):
         keep(options.out, seed, source, [f"{kind} {level}: {detail}" for kind, level, detail in results] + notes)
-    return results, reference.status == 101
+    return results, panicked
 
 
 def check_package(parser, options, interp_flag):
@@ -284,7 +294,7 @@ def report(count, errors, out):
         lines.append(f"kept in {out}")
         status = 1
     else:
-        status = 2 if total["generator"] or total["slow"] or not total["same"] else 0
+        status = 2 if total["generator"] or total["unexpected"] or total["slow"] or not total["same"] else 0
     return "\n".join(lines), status
 
 

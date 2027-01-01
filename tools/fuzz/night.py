@@ -56,6 +56,9 @@ def read_chunk(stdout, first, offset, interp_every, found):
         if len(fields) == 1 and (failure := re.fullmatch(r"rustc (generator|slow)(?: .*)?", fields[0])):
             count[failure[1], "rustc"] += 1
             continue  # rustc failed before any of this seed's builds or interpretation
+        if fields[0] == "rustc unexpected panic":
+            count["unexpected", "rustc"] += 1
+            fields.pop(0)  # the reference ran, so all scheduled levels are still due
         levels = ["default"]
         if i % O3_EVERY == 0:
             levels.append("-O3")
@@ -84,7 +87,7 @@ def read_chunk(stdout, first, offset, interp_every, found):
     heading, _, table = footer.partition("\n")
     match = re.fullmatch(rf"seeds {first}\.\.{first + CHUNK - 1}; ([0-9]+) of the programs panic under rustc", heading)
     references = CHUNK - count["generator", "rustc"] - count["slow", "rustc"]
-    if not match or match[1] not in map(str, range(references + 1)):
+    if not match or match[1] not in map(str, range(count["unexpected", "rustc"], references + 1)):
         return None
     expected, status = run.report(count, errors, found)
     if table != expected + "\n":
@@ -169,6 +172,8 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
                 break
     if not seeds and not problems:
         problems.append("Nothing was compared.")
+    if total["unexpected", "rustc"]:
+        problems.append("A program that should finish had an unexpected panic under rustc.")
     if any(kind == "slow" for kind, _ in total):
         problems.append("A build, interpreter or reference run took too long.")
     interpreted = total["same", "interp"] + total["differs", "interp"]

@@ -192,7 +192,7 @@ def install(url, sha256, out, get=fetch):
 
 # Only these labels from run.py may reach the public result, never the text of a diagnostic.
 LEVEL = r"(default|--baseline|-O3(?: --whole-program)?|interp|rustc)"
-KIND = r"(same|differs|crashed|refused|slow|generator)"
+KIND = r"(same|differs|crashed|refused|slow|generator|unexpected)"
 LINE = re.compile(rf"^  {LEVEL} +{KIND} +(\d+) *$", re.M)
 COUNT = re.compile(rf"{LEVEL} {KIND}")
 
@@ -282,7 +282,7 @@ def run_chunks(args, runner, clock, queue, std_mir):
             status = 0  # rustc refused a generated program: a fault of the generator, told in the summary, not red
         if any(kind in ("differs", "crashed") for _, kind in got):
             status = 1
-        elif any(kind == "slow" for _, kind in got):
+        elif any(kind in ("slow", "unexpected") for _, kind in got):
             status = worse(status, 2)
         worst_status = worse(worst_status, status)
         skipped = re.findall(r"^seed (\d+): rustc (generator|slow)\b", done.stdout, re.M)
@@ -367,7 +367,9 @@ def read_result(path):
         if not match or type(n) is not int or n < 0:
             raise ValueError("invalid count")
         level, kind = match[1], match[2]
-        if (level == "rustc" and kind not in ("generator", "slow")) or (level != "rustc" and kind == "generator"):
+        if kind == "unexpected" and level == "rustc":
+            continue  # also counted under default, unlike a failed reference build
+        if (level == "rustc" and kind not in ("generator", "slow")) or (level != "rustc" and kind in ("generator", "unexpected")):
             raise ValueError("invalid outcome")
         levels[level] += n
     # Every seed either stopped at rustc or got exactly one default build.
@@ -375,6 +377,8 @@ def read_result(path):
     if levels["default"] + levels["rustc"] != row["seeds"] or any(
             n > levels["default"] for level, n in levels.items() if level != "rustc"):
         raise ValueError("inconsistent shard totals")
+    if row["counts"].get("rustc unexpected", 0) > levels["default"]:
+        raise ValueError("more unexpected panics than reference programs")
     samples = row.get("generator_seeds", [])
     if not isinstance(samples, list) or any(not isinstance(seed, str) or not seed.isdecimal() for seed in samples):
         raise ValueError("invalid generator seeds")
@@ -433,6 +437,10 @@ def fuzz_sum(folder, release="", results="", expected=SHARDS):
         samples = interpreted(r["counts"]) if r["os"] == "linux" else "-"
         lines.append(f"| {r['shard']} | {r['os']} | {r['first_seed']} | {r['seeds']} | {c['same']} | {c['differs']} | {c['crashed']} | "
                      f"{c['refused']} | {samples} | {r['seconds'] // 60} | {r['stopped'] or '-'} |")
+    if kinds["unexpected"]:
+        red = True
+        noun = "panic" if kinds["unexpected"] == 1 else "panics"
+        lines += ["", f"The generated programs had {kinds['unexpected']} unexpected {noun} under rustc. Their builds are counted above."]
     if kinds["differs"] or kinds["crashed"]:
         where = [f"shard {r['shard']} ({r['os']}), seeds {r['first_seed']} to {int(r['first_seed']) + r['seeds'] - 1}" for r in rows
                  if any(n and key.rsplit(" ", 1)[1] in ("differs", "crashed") for key, n in r["counts"].items())]

@@ -233,12 +233,15 @@ class Generate(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_rustc_accepts_the_programs_and_they_end(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            for seed, only in [(1760, None)] + [(s, None) for s in range(6)] + [(s, [g]) for g in generate.FEATURES for s in range(2)]:
-                Path(work, "p.rs").write_text(generate.generate(seed, only), encoding="utf-8")
+            for seed, only in [(1760, None), (38, None)] + [(s, None) for s in range(6)] + [(s, [g]) for g in generate.FEATURES for s in range(2)]:
+                generator = generate.Generator(seed, only)
+                Path(work, "p.rs").write_text(generator.program(), encoding="utf-8")
                 built = run.limited(["rustc", *run.RUSTC_FLAGS, "p.rs", "-o", "p" + run.EXE], work, 300)
                 self.assertEqual(built.status, 0, f"seed {seed} {only}: " + built.err.decode())
                 got = run.limited([str(Path(work, "p" + run.EXE))], work, 30)
-                self.assertTrue(got.status == 101 or 0 <= got.status < 128)
+                self.assertTrue(0 <= got.status < 128)
+                if not generator.risky:
+                    self.assertFalse(run.is_panic(got), f"seed {seed} {only}: {got.err!r}")
                 self.assertTrue(got.out or got.status == 101)
 
 
@@ -489,7 +492,7 @@ class Night(unittest.TestCase):
         def run_seed(seed, options, levels):
             offset = seed - self.FIRST
             changes = (outcomes or {}).get(offset, {})
-            if "rustc" in changes:
+            if "rustc" in changes and changes["rustc"] != "unexpected panic":
                 levels = ["rustc"]
             elif options.interp_every and (seed - options.start + options.interp_offset) % options.interp_every == 0:
                 levels.append("interp")
@@ -499,6 +502,8 @@ class Night(unittest.TestCase):
                 results.append((kind, level, detail))
             if changes:
                 run.keep(options.out, seed, "private original source", ["private report"])
+            if changes.get("rustc") == "unexpected panic":
+                return [("unexpected", "rustc", "panic"), *results], True
             return results, False
 
         def runner(command, **kwargs):
@@ -585,6 +590,19 @@ class Night(unittest.TestCase):
                                                  "interp same": 4, "rustc generator": 3})
         self.assertIn("21 builds compared", summary)
         self.assertIn("4 interpreter comparisons", summary)
+
+    def test_an_unexpected_panic_still_has_all_its_comparisons(self):
+        outcomes = {0: {"rustc": "unexpected panic"}}
+        status, _, _, summary = self.night(outcomes, extra=["--interp-every", "1"])
+        self.assertEqual(status, 2)
+        self.assertIn("14 builds compared", summary)
+        self.assertEqual(self.result["counts"]["interp same"], 8)
+        self.assertEqual(self.result["counts"]["rustc unexpected"], 1)
+        self.assertIn("unexpected panic", summary)
+        status, _, _, summary = self.night(outcomes, last_text=lambda t: t.replace("1 of the programs", "0 of the programs"))
+        self.assertIn("Missing or inconsistent results", summary)
+        outcomes[0]["-O3"] = "differs"
+        self.assertEqual(self.night(outcomes)[0], 1)
 
     def test_a_reference_timeout_is_not_an_ordinary_rustc_refusal(self):
         outcomes = {0: {"rustc": "slow"}, 1: {"rustc": "generator"}}
@@ -978,6 +996,27 @@ class Run(unittest.TestCase):
         interpret.assert_called_once()
         self.assertIn("seed 18: default same; interp differs", said)
         self.assertIn("seed-18/report.txt", kept)
+
+    def test_a_matching_panic_is_unexpected_only_for_the_seed_that_should_not_panic(self):
+        # Seed 0 should finish, seed 1 may panic. Compare both, even on the unexpected panic.
+        status, said, kept = self.campaign(reference=ran(101, err=RUSTC_PANIC),
+                                           rattle_run=ran(run.RATTLE_PANIC[0], err=RATTLE_PANIC),
+                                           extra=["--features", "none", "--o3-every", "1"])
+        self.assertEqual(status, 2)
+        self.assertIn("seed 0: rustc unexpected panic; default same; -O3 same", said)
+        self.assertIn("seed 1: default same; -O3 same", said)
+        self.assertIn("2 of the programs panic", said)
+        self.assertEqual(kept, ["seed-0/p.rs", "seed-0/p.rt", "seed-0/report.txt"])
+
+    def test_an_unexpected_panic_does_not_hide_a_difference(self):
+        status, said, _ = self.campaign(reference=ran(101, err=RUSTC_PANIC))
+        self.assertEqual(status, 1)
+        self.assertIn("seed 0: rustc unexpected panic; default differs", said)
+
+    def test_an_explicit_exit_with_status_101_is_not_a_panic(self):
+        status, said, kept = self.campaign(reference=ran(101), rattle_run=ran(101))
+        self.assertEqual((status, kept), (0, []))
+        self.assertIn("0 of the programs panic", said)
 
     def test_no_difference(self):
         status, said, kept = self.campaign(extra=["--o3-every", "2", "--baseline-every", "2", "--whole-program-every", "1"])

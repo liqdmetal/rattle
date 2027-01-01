@@ -341,6 +341,13 @@ class Shard(unittest.TestCase):
         self.assertEqual((status, result["seeds"], result["generator_seeds"]), (0, 16, [str(first)]))
         self.assertEqual(self.linux(refused(first + 1), good)[1], 2)
 
+    def test_an_unexpected_panic_is_not_a_skipped_reference(self):
+        chunk = done(2, "  default same 7\n  interp same 1\n  rustc generator 1\n  rustc unexpected 1\n")
+        result, status = self.linux(chunk)
+        self.assertEqual(status, 2)
+        self.assertNotIn("incomplete interpreter", result["stopped"])
+        self.assertEqual(result["counts"]["rustc unexpected"], 1)
+
     def test_reference_timeout_skips_a_sample_without_masking_the_next_chunk(self):
         first = F.seed_start(datetime.date.fromisoformat(self.Args.date), 0)
         slow = done(2, f"seed {first}: rustc slow private\n  default same 7\n  rustc slow 1\n")
@@ -514,7 +521,7 @@ class Summary(unittest.TestCase):
         bad = {"seeds": 8, "counts": {"default same": 7, "default differs": 1, "interp same": 1}}
         for extra in ({"default same": 9, "default differs": -1}, {"default same": 7}, {"interp same": True},
                       {"interp same": 1.5}, {"-O3 same": 9}, {"rustc same": 1}, {"default generator": 1},
-                      {"private message": 1}):
+                      {"default unexpected": 1, "default same": 7}, {"rustc unexpected": 9}, {"private message": 1}):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as t:
                 counts = {"default same": 8, "interp same": 1, **extra}
                 self.results(t, [bad, {"seeds": 8, "counts": counts}])
@@ -572,6 +579,14 @@ class Summary(unittest.TestCase):
             with self.subTest(status=status, extra=extra), tempfile.TemporaryDirectory() as t:
                 self.results(t, [{"seeds": 16, "status": status, "counts": {"default same": 16, "interp same": 1, **extra}}])
                 self.assertTrue(F.fuzz_sum(t, "v1", "success", expected=1)[1])
+
+    def test_unexpected_panics_are_counted_with_their_builds(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.results(t, [{"seeds": 8, "counts": {"default same": 8, "rustc unexpected": 1, "interp same": 1}}])
+            text, red = F.fuzz_sum(t, "v1", "success", expected=1)
+        self.assertTrue(red)
+        self.assertIn("8 programs, 8 builds compared", text)
+        self.assertIn("1 unexpected panic", text)
 
     def test_programs_that_rustc_refused_are_listed_by_seed_and_are_not_red(self):
         with tempfile.TemporaryDirectory() as t:

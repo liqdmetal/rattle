@@ -42,6 +42,7 @@ and a fault, deadlock, missing or unknown outcome, or failed interpreter command
 | `refused` | Rattle says no to a program that rustc accepts. A gap in the dialect, counted apart |
 | `slow` | either build timed out, the reference program timed out, or the interpreter ran out of time or steps |
 | `generator` | rustc refused the program or the reference program ended abnormally |
+| `unexpected` | the reference program panicked on a seed that should finish normally |
 
 Output is compared byte for byte, so a difference only in the line endings counts as `differs`. When no line differs, the
 report names the first byte that does, rather than a line that neither program printed.
@@ -49,10 +50,15 @@ report names the first byte that does, rather than a line that neither program p
 A seed that is not `same` is kept in `fuzz-out/seed-N/`: `p.rt`, `p.rs` and `report.txt`. The same seed gives the same program
 as long as `generate.py` is unchanged, so keep the files, not only the number.
 
-Exit status: `0` no difference, `1` a difference or a crash, `2` the run cannot be trusted (`generator`, `slow`, or nothing
+Exit status: `0` no difference, `1` a difference or a crash, `2` the run cannot be trusted (`generator`, `unexpected`, `slow`, or nothing
 compared).
 
 ## The one difference that is expected
+
+A seed that should finish normally can expose a generator bug even when both compilers agree. For such a panic,
+`run.py` reports `rustc unexpected panic` once, keeps the program and the panic report, and still runs every scheduled
+comparison. A difference or compiler crash still gives status 1. A seed that may panic gets the usual comparisons.
+Status 101 without a panic report counts as an ordinary exit.
 
 A panic ends a rustc program with status 101 and a Rattle program with `SIGILL` on Linux or `0xC000001D` on Windows
 ([REFERENCE.md](../../rattle/docs/REFERENCE.md#a-panic-aborts)). `run.py` takes these as equal when both report the same
@@ -148,7 +154,7 @@ faults. It says nothing about how many faults a Rattle release has.
 - `night.py` is for a machine of our own. It starts far above the seeds of `nightly-fuzz.yml`, builds every program plain,
   every second with `-O3` and every fourth also with `-O3 --whole-program`. It checks each chunk of eight seeds against
   `run.py`'s final table. A seed without a reference result skips its scheduled builds and interpretation.
-  A `generator` result alone does not spoil a chunk with a compiled comparison. A timeout on rustc's side (`rustc slow`) does.
+  A `generator` result alone does not spoil a chunk with a compiled comparison. A timeout on rustc's side (`rustc slow`) or an unexpected panic does.
   A difference or crash gives status `1`, even if a later chunk fails. Otherwise incomplete or inconsistent results,
   a chunk without a compiled comparison, a `slow` result, or a whole night with interpretation requested but no interpreter
   comparison give `2`. Only `same` and `differs` count as comparisons. `summary.md` and `result.json` count complete
