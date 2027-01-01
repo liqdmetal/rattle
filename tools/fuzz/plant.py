@@ -119,6 +119,11 @@ def reversed_operands(text):
     return text.replace("parcel(n + 6, stop != 1)?, moved", "moved, parcel(n + 6, stop != 1)?")
 
 
+def late_overwrite(text):
+    """Release the replaced field after the next statement, instead of before it."""
+    return re.sub(r'(    row\.\d+ = Token\(9\);)\n(    println!\("refilled"\);)', r'\2\n\1', text)
+
+
 def lost_resume_write(text):
     """On resuming the first await the write through the stored borrow is lost."""
     return text.replace("drop(held);\n    *state += 2;", "drop(held);")
@@ -211,6 +216,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "captured_macro_argument": ("macros", captured_macro_argument),
           "ungrouped_macro_argument": ("macros", ungrouped_macro_argument),
           "leaked_operand": ("cleanup", leaked_operand), "reversed_operands": ("cleanup", reversed_operands),
+          "late_overwrite": ("refill", late_overwrite),
           "lost_resume_write": ("async", lost_resume_write), "early_release": ("async", early_release),
           "forgotten_guard": ("guards", forgotten_guard),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),

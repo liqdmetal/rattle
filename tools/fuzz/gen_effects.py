@@ -1,7 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
-"""The groups `drop`, `cleanup`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
+"""The groups `drop`, `cleanup`, `refill`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
 in which order operands are evaluated, what constants and statics hold, and what the standard collections do."""
 
 
@@ -72,6 +72,31 @@ class Effects:
         var, _, _ = rng.choice(scope.scalars)
         return ["for stop in 0u8..3 {", f"    let packed = pack({var} as u32 & 255, stop);",
                 '    println!("packed {} {:?}", stop, packed);', "}"]
+
+    def refill(self):
+        # After the branches meet, the moved field may be empty or live.
+        # Only a live value drops at the next assignment or on early return.
+        count = self.refill_rng.randint(3, 6)
+        index = self.refill_rng.randrange(count)
+        fields = ", ".join(f"Token({i})" for i in range(count))
+        self.reg("refill", [
+            "struct Token(u8);",
+            'impl Drop for Token { fn drop(&mut self) { println!("token {}", self.0); } }',
+            "#[inline(never)]",
+            "fn refill(fill: bool, early: bool) {",
+            f"    let mut row = ({fields});",
+            f"    let _held = row.{index};",
+            f"    if fill {{ row.{index} = Token(8); }}",
+            "    if early { return; }",
+            f"    row.{index} = Token(9);",
+            '    println!("refilled");',
+            "}",
+        ])
+        return ["for fill in [false, true] {",
+                "    for early in [true, false] {",
+                '        println!("refill {} {}", fill, early);',
+                "        refill(fill, early);",
+                "    }", "}"]
 
     def suspensions(self, scope):
         # Stop a fresh future at every poll boundary, including before the first

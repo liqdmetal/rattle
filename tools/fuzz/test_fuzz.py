@@ -117,6 +117,7 @@ class Generate(unittest.TestCase):
               "niches": ("type Slot = Option<Option<std::num::NonZero", "Some(None) =>", "show_slot(slot.take())"),
               "macros": ("macro_rules! weighted_sum", "$($term:expr),+", "weighted_sum!(base; base "),
               "cleanup": ("struct Parcel", "let moved = parts.", "parcel(n + 7, stop != 2)?"),
+              "refill": ("fn refill(", "let _held = row.", " = Token(8);", " = Token(9);"),
               "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
               "ends": ("let center = ends.next_back()", "ends.nth_back(", "short.nth_back("),
               "guards": ("fn try_arm(", "if try_arm(&mut log", "(3, s)"),
@@ -169,6 +170,32 @@ class Generate(unittest.TestCase):
         self.assertNotEqual(wrong[2], late)
         for actual, expected in zip(wrong, [full, early, late], strict=True):
             self.assertCountEqual(actual, expected)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_only_a_refilled_field_drops_at_the_next_assignment(self):
+        def trace(program):
+            with tempfile.TemporaryDirectory() as work:
+                lines = plant.rustc_run(work, program, "rustc").out.decode().splitlines()
+            return [line for line in lines if line.startswith(("refill", "token "))]
+
+        seed = next(s for s in range(100) if "refill" in generate.Generator(s).features)
+        source = generate.generate(seed, ["refill"])
+        index = int(re.search(r"let _held = row\.(\d+);", source)[1])
+        row = next(line for line in source.splitlines() if "let mut row = (Token(" in line)
+        fields = [f"token {n}" for n in range(row.count("Token("))]
+        held = fields.pop(index)
+        before, after = fields[:index], fields[index:]
+        expected = [
+            "refill false true", held, *fields,
+            "refill false false", "refilled", held, *before, "token 9", *after,
+            "refill true true", held, *before, "token 8", *after,
+            "refill true false", "token 8", "refilled", held, *before, "token 9", *after,
+        ]
+        self.assertEqual(trace(source), expected)
+        # The same values drop, but the old one lives past the marker.
+        pos = expected.index("refill true false") + 1
+        expected[pos:pos + 2] = ["refilled", "token 8"]
+        self.assertEqual(trace(plant.late_overwrite(source)), expected)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_cancellation_releases_only_live_values_and_keeps_writes_before_the_await(self):
