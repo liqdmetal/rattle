@@ -118,6 +118,7 @@ class Generate(unittest.TestCase):
               "macros": ("macro_rules! weighted_sum", "$($term:expr),+", "weighted_sum!(base; base "),
               "cleanup": ("struct Parcel", "let moved = parts.", "parcel(n + 7, stop != 2)?"),
               "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
+              "lazydrops": ("struct Gate(", "Gate(1, a).check() &&", "|| Gate(3, c).check()"),
               "ends": ("let center = ends.next_back()", "ends.nth_back(", "short.nth_back("),
               "guards": ("fn try_arm(", "if try_arm(&mut log", "(3, s)"),
               "places": ("struct Slots", "std::ops::IndexMut<usize>", "add_at<T: std::ops::AddAssign<T>>")}
@@ -213,6 +214,39 @@ class Generate(unittest.TestCase):
         self.assertEqual(one[:2], ["1", first])
         self.assertEqual(two, ["2", first + second, one[2]])
         self.assertEqual(three, ["3", first + second, one[2]])
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_short_circuit_operands_drop_before_the_next_read_or_the_answer(self):
+        def trace(source):
+            with tempfile.TemporaryDirectory() as work:
+                result = plant.rustc_run(work, source, "rustc")
+            self.assertEqual(result.status, 0)
+            return [line[5:] for line in result.out.decode().splitlines() if line.startswith("gate ")]
+
+        def expected(left, *, eager=False, late=False):
+            events = []
+            for bits in range(8):
+                a, b, c = (bool(bits & mask) for mask in (1, 2, 4))
+                events.extend([f"case {bits}", "read 1"])
+                if not late:
+                    events.append("drop 1")
+                if a or eager:
+                    events.extend(["read 2", "drop 2"])
+                need_c = not (a and b) if left else a and not b
+                if need_c:
+                    events.extend(["read 3", "drop 3"])
+                answer = ((a and b) or c) if left else (a and (b or c))
+                events.append("answer " + str(answer).lower())
+                if late:
+                    events.append("drop 1")
+            return events
+
+        programs = [generate.generate(s, ["lazydrops"]) for s in range(60)]
+        for prefix, left in [("gate_answer((Gate", True), ("gate_answer(Gate", False)]:
+            source = next(p for p in programs if prefix in p)
+            self.assertEqual(trace(source), expected(left))
+            self.assertEqual(trace(plant.eager_gate(source)), expected(left, eager=True))
+            self.assertEqual(trace(plant.late_gate_drop(source)), expected(left, late=True))
 
     def test_the_arguments_of_a_call_hide_no_name_of_the_state(self):
         # Seed 1760 passed a struct as `a4`, which hid the array `a4` that the next statement indexed (rustc: E0608).

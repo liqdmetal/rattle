@@ -40,7 +40,7 @@ BASE_FEATURES = ["ints", "intops", "floats", "refs", "slices", "strings", "fmt",
 # program that it made before they existed.
 EDGE_FEATURES = ["shifts", "casts", "tryops", "flow", "exits"]
 MORE_FEATURES = ["recenums", "wheres", "implargs", "updates", "threads"]  # the next five, drawn from `more_rng` in the same way
-FEATURES = BASE_FEATURES + EDGE_FEATURES + MORE_FEATURES + ["niches", "macros", "cleanup", "places", "async", "ends", "guards"]
+FEATURES = BASE_FEATURES + EDGE_FEATURES + MORE_FEATURES + ["niches", "macros", "cleanup", "places", "lazydrops", "async", "ends", "guards"]
 FLOAT_KINDS = ["flet", "fassign", "fcompound", "fprint", "fif", "fto"]
 REFS_KINDS = ["rscalar", "rarray", "rstruct", "rswap"]
 SLICE_KINDS = ["sread", "swrite", "spattern", "sdestructure"]
@@ -246,6 +246,9 @@ class Generator(Floats, Refs, Text, Closures, Counted, Traits, Effects, Unsafe, 
         self.place_rng = random.Random(f"places-{seed}")
         if self.place_rng.random() < FEATURE_P:
             taken.add("places")
+        self.lazy_rng = random.Random(f"lazydrops-{seed}")
+        if not self.risky and self.lazy_rng.random() < FEATURE_P:
+            taken.add("lazydrops")
         self.async_rng = random.Random(f"async-{seed}")
         if not self.risky and self.async_rng.random() < FEATURE_P:
             taken.add("async")
@@ -340,6 +343,8 @@ class Generator(Floats, Refs, Text, Closures, Counted, Traits, Effects, Unsafe, 
             lines += self.cleanup(scope)
         if "places" in self.features:
             lines += self.places(scope, self.place_rng.choice(NARROW))
+        if "lazydrops" in self.features:
+            lines += self.lazy_drops()
         if "async" in self.features:
             lines += self.suspensions(scope)
         if "ends" in self.features:

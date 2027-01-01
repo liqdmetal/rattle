@@ -107,6 +107,7 @@ same list a seed gives the same program again. `generate.py` has the list, `FEAT
 | `macros` | `macro_rules!` with an `ident` and a repetition of `expr` arguments. The caller and the macro bind the same name. A weighted sum shows which binding each argument sees and whether each expression stays one operand. |
 | `cleanup` | Move two fields out of a tuple and build another tuple with two `?` expressions. Run both early exits and the successful path. Each destructor prints the id of its value, including the fields left behind. |
 | `places` | Change the index on the right of `+=`. With two integers the right side comes first. With a borrowed integer or a generic `AddAssign` bound the place comes first, even when the type argument is the same integer. Print every call to `IndexMut` and the final array. |
+| `lazydrops` | Try all eight inputs to `(a && b) \|\| c` or `a && (b \|\| c)`. Each operand prints when read and dropped. Skipped operands print nothing. |
 | `async` | Poll a pinned future by hand. Cancel it before polling, at each suspension and finally let it finish. Compare writes through a borrow, the return value and the order in which a capture and a local are dropped. |
 | `ends` | Alternate `nth` and `nth_back` on inclusive ranges at both `i8` limits and across the Unicode surrogate gap. Read the last item from the back and check both ends after exhaustion and an overshoot. |
 | `guards` | Match an owned `String` with two guards that record which arms were tried. Let each arm win in turn. A rejected arm must keep the write but leave the string for the next arm. |
@@ -133,6 +134,7 @@ faults. It says nothing about how many faults a Rattle release has.
   `b * (a + n)` into `b * a + n`. Two cleanup faults lose a temporary on early return or swap the
   destruction order of two operands. Two async faults drop a capture too soon or lose a write on resumption.
   Two range faults repeat the last item or leave an iterator live after a reverse overshoot. A guard fault loses a write on fallthrough.
+  Two short-circuit faults read a skipped operand or delay the first destructor until after the answer.
   Two assignment faults select a place too early or too late. The other nine faults narrow an `f64` initializer, capture a value late,
   omit a destructor, swap the operands of
   a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a

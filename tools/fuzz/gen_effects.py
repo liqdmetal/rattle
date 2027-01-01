@@ -1,7 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
-"""The groups `drop`, `cleanup`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
+"""The groups `drop`, `cleanup`, `async`, `order`, `places`, `lazydrops`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
 in which order operands are evaluated, what constants and statics hold, and what the standard collections do."""
 
 
@@ -155,6 +155,27 @@ class Effects:
                 '    println!("slots {:?}", row.0);', "}"]
 
     # order
+
+    def lazy_drops(self):
+        # Borrow each temporary so the operand's scope determines when it
+        # drops. Print the answer inside the call, before the statement ends.
+        expr = self.lazy_rng.choice([
+            "(Gate(1, a).check() && Gate(2, b).check()) || Gate(3, c).check()",
+            "Gate(1, a).check() && (Gate(2, b).check() || Gate(3, c).check())",
+        ])
+        self.reg("lazydrops", [
+            "struct Gate(u8, bool);",
+            'impl Gate { fn check(&self) -> bool { println!("gate read {}", self.0); self.1 } }',
+            'impl Drop for Gate { fn drop(&mut self) { println!("gate drop {}", self.0); } }',
+            'fn gate_answer(value: bool) { println!("gate answer {}", value); }',
+            "#[inline(never)]",
+            "fn gates(a: bool, b: bool, c: bool) {",
+            f"    gate_answer({expr});",
+            "}",
+        ])
+        return ["for bits in 0u8..8 {",
+                '    println!("gate case {}", bits);',
+                "    gates(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);", "}"]
 
     def order_items(self):
         return ["fn tv<X>(tag: u32, v: X) -> X { println!(\"ev {}\", tag); v }",

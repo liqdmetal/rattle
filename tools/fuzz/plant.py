@@ -154,6 +154,19 @@ def late_generic_place(text):
     return text.replace("row[at] += { at = to; item };", "at = to; row[at] += item;")
 
 
+def eager_gate(text):
+    """Read the second operand even when the first one rules it out."""
+    return text.replace("Gate(1, a).check() &&",
+                        "{ let first = Gate(1, a).check(); if !first { Gate(2, b).check(); } first } &&")
+
+
+def late_gate_drop(text):
+    """Hold the first gate until after the answer without changing which gates run."""
+    for start in ("gate_answer(", "gate_answer(("):
+        text = text.replace(start + "Gate(1, a).check()", "let first = Gate(1, a); " + start + "first.check()")
+    return text
+
+
 def swapped_scrutinees(text):
     """A match on a pair of enums projects the two tuple slots in reverse order."""
     return text.replace("match (v, w) {", "match (w, v) {")
@@ -215,6 +228,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "forgotten_guard": ("guards", forgotten_guard),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),
           "early_place": ("places", early_place), "late_generic_place": ("places", late_generic_place),
+          "eager_gate": ("lazydrops", eager_gate), "late_gate_drop": ("lazydrops", late_gate_drop),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),
           "missing_drop": ("drop", missing_drop), "swapped_scrutinees": ("patterns", swapped_scrutinees),
           "right_operand_first": ("order", right_operand_first), "slice_at_zero": ("slices", slice_at_zero),
