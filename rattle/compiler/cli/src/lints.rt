@@ -10,7 +10,7 @@
 //! | Lint | Fires on |
 //! |---|---|
 //! | `always_true` | an `ensures` that is `⊤`, has the same text on both sides of `≡` or `↔`, or compares two numerals truly |
-//! | `unmet_requires` | a `requires` with a conjunct that is `⊥`, compares a term with itself by `≢`, `<` or `>`, or compares two numerals falsely |
+//! | `unmet_requires` | a `requires` with a conjunct that is `⊥`, compares a term with itself by `≢`, `<` or `>`, compares two numerals falsely, or conflicts with an earlier integer bound |
 //! | `shadowed_constant` | an `elim` arm whose pattern names a `const` of the crate, so it binds a new variable |
 //! | `unqualified_constructor` | an `elim` arm whose pattern holds a bare name like `Green`, which binds a variable and tests nothing |
 //! | `io_without_always` | a function that has an `io` clause and no `always io`, which then allows any IO |
@@ -24,7 +24,7 @@
 use crate::render;
 use base::{SourceFile, Span};
 use driver::Session;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use syntax::{Function, Item, ItemKind, List, Parameter, ParsedFile, TypeKind};
 
 const ALWAYS_TRUE: u8 = 1;
@@ -181,6 +181,7 @@ fn check_function(
     let (mut has_star, mut ensures_text) = (false, Vec::new());
     let (mut first_io, mut has_always) = (None, false);
     let blind = blind_names(function, source);
+    let mut bounds = None;
     for index in 0..clauses.len() {
         let clause = clauses.element(index);
         let (keyword, text) = (clause.keyword().as_str(), clause.text());
@@ -230,6 +231,17 @@ fn check_function(
                          meets, such as a bound on {}; a function that must never be called has the \
                          result type `!`"
                     , stronger_requires(function, source)),
+                });
+            } else if let Some(parameter) = conflicting_bound(
+                &words,
+                bounds.get_or_insert_with(|| integer_bounds(function, source)),
+            ) {
+                found.push(Warning {
+                    span: text.span(),
+                    message: format!(
+                        "warning[unmet_requires]: the `requires` clauses of `{name}` leave no possible value for `{parameter}`\n\
+                         note: this bound conflicts with an earlier one, so no call is allowed and any result can be proved"
+                    ),
                 });
             }
         }
@@ -753,6 +765,65 @@ pub fn always_true(words: &[String]) -> Option<&'static str> {
     let (left, right) = (numeral(found.left)?, numeral(found.right)?);
     if decide(found.symbol, left, right) == Some(true) {
         return Some("compares two numbers, and is true");
+    }
+    None
+}
+
+/// The inclusive lower bound and exclusive upper bound seen so far for each integer parameter.
+/// An absent lower bound matters for signed parameters: `x < 0` alone is possible.
+type Bounds = BTreeMap<String, (Option<u64>, Option<u64>)>;
+
+fn integer_bounds(function: Function<'_>, source: &SourceFile) -> Bounds {
+    let mut bounds = BTreeMap::new();
+    let (parameters, names) = (function.parameters(), parameter_names(function, source));
+    for index in 0..parameters.len() {
+        if let Parameter::Pattern { ty: Some(ty), .. } = parameters.element(index)
+            && let Some(name) = names.get(index)
+            && matches!(
+                source.find_snippet(0, ty.span()).unwrap_or("").trim(),
+                "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
+                    | "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+            )
+        {
+            bounds.insert(name.clone(), (None, None));
+        }
+    }
+    bounds
+}
+
+/// Only a whole clause comparing a parameter and a numeral. A bound inside an implication
+/// or an alternative need not hold on every call. Warn once, where the interval becomes empty.
+fn conflicting_bound<'a>(words: &'a [String], bounds: &mut Bounds) -> Option<&'a str> {
+    let test = relation(unwrapped(words))?;
+    let (term, value, reversed) = if let Some(value) = numeral(test.right) {
+        (test.left, value, false)
+    } else {
+        (test.right, numeral(test.left)?, true)
+    };
+    if term.len() != 1 {
+        return None;
+    }
+    let name = term.first()?;
+    let (low, end) = bounds.get_mut(name)?;
+    // numeral takes at most 18 decimal digits, so its successor fits in u64.
+    let next = value.saturating_add(1);
+    let (lower, upper) = match (test.symbol, reversed) {
+        ("<", false) | (">", true) => (None, Some(value)),
+        ("≤", false) | ("≥", true) => (None, Some(next)),
+        (">", false) | ("<", true) => (Some(next), None),
+        ("≥", false) | ("≤", true) => (Some(value), None),
+        ("≡", _) => (Some(value), Some(next)),
+        _ => return None,
+    };
+    if let Some(n) = lower {
+        *low = Some(low.unwrap_or(n).max(n));
+    }
+    if let Some(n) = upper {
+        *end = Some(end.unwrap_or(n).min(n));
+    }
+    if let (Some(a), Some(b)) = (*low, *end) && a >= b {
+        bounds.remove(name);
+        return Some(name.as_str());
     }
     None
 }

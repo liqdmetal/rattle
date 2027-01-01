@@ -80,6 +80,28 @@ warns unmet_requires "fn f(x: u8) -> u8 requires { 2 ≤ 1 } { x } $main"
 quiet "fn f(x: u8) -> u8 requires { x < 9 } { x } $main"
 quiet "fn f() -> ! requires { ⊥ } { loop {} } $main"
 
+# Each bound alone allows a call. Together they must leave at least one integer.
+impossible="fn impossible(a: u32) -> u32
+  requires { a < 10 }
+  requires { 10 ≤ a }
+  ensures { result ≡ 12345 }
+{ a } $main"
+warns unmet_requires "$impossible"
+attempt "$impossible" --lint-contracts
+grep -Fq 'the `requires` clauses of `impossible` leave no possible value for `a`' "$work/errors"
+grep -q 'app.rt:3:' "$work/errors"
+warns unmet_requires "fn f(x: i32) requires { x > 9 } requires { 10 > x } { } $main"
+warns unmet_requires "fn f(x: u8) requires { x ≥ 8 } requires { x ≥ 1 } requires { x ≤ 7 } { } $main"
+warns unmet_requires "fn f(x: u8) requires { 4 ≡ x } requires { x < 4 } { } $main"
+quiet "fn f(x: u8) requires { x < 10 } requires { 9 ≤ x } { } $main"
+quiet "fn f(x: u8) requires { 7 ≥ x } requires { 7 ≤ x } { } $main"
+quiet "fn f(x: i32) requires { x < 0 } requires { x < 1 } { } $main"
+quiet "fn f(x: u8, y: u8) requires { x < 9 } requires { 9 ≤ y } { } $main"
+quiet "fn f(x: u8) requires { x < 9 } ensures { 9 ≤ x } { } $main"
+quiet "fn f(x: u8) requires { x < 9 } requires { x ≡ 0 → 9 ≤ x } { } $main"
+quiet "fn f(x: u8) -> ! requires { x < 9 } requires { 9 ≤ x } { loop {} } $main"
+quiet "#[allow(unmet_requires, reason = \"a test\")] $impossible"
+
 # A name in a pattern that is a constant of the crate binds a new variable, so `Some N` matches any `Some`.
 warns shadowed_constant "const N: u8 = 7; fn f(x: Option<u8>) -> u8
   ensures { elim x [ Some N ↦ result ≡ 1 | _ ↦ result ≡ 0 ] } { match x { Some(_) => 1, None => 0 } } $main"
