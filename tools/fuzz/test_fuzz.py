@@ -118,6 +118,7 @@ class Generate(unittest.TestCase):
               "macros": ("macro_rules! weighted_sum", "$($term:expr),+", "weighted_sum!(base; base "),
               "cleanup": ("struct Parcel", "let moved = parts.", "parcel(n + 7, stop != 2)?"),
               "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
+              "loopdrops": ("struct LoopMark", "continue 'rows;", "break 'rows;", "if early { return; }"),
               "ends": ("let center = ends.next_back()", "ends.nth_back(", "short.nth_back("),
               "guards": ("fn try_arm(", "if try_arm(&mut log", "(3, s)"),
               "places": ("struct Slots", "std::ops::IndexMut<usize>", "add_at<T: std::ops::AddAssign<T>>")}
@@ -185,6 +186,27 @@ class Generate(unittest.TestCase):
             answer = f"Some({value})" if ready else "None"
             expected.append(f"stopped {n} {value} {answer}")
         self.assertEqual([line for line in lines if line.startswith(("release ", "stopped "))], expected)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_labeled_exits_drop_the_cell_before_the_row(self):
+        def trace(program):
+            with tempfile.TemporaryDirectory() as work:
+                lines = plant.rustc_run(work, program, "rustc").out.decode().splitlines()
+            return [line for line in lines if line.startswith(("turns ", "enter row ", "leave ", "after rows", "left rows "))]
+
+        seed = next(s for s in range(100) if "loopdrops" in generate.Generator(s).features)
+        source = generate.generate(seed, ["loopdrops"])
+        header, *seen = trace(source)
+        first, second = map(int, header.split()[1:])
+        self.assertNotEqual(first, second)
+        rows = ["enter row 0", *(f"leave {20 + j}" for j in range(first + 1)), "leave 10",
+                "enter row 1", *(f"leave {24 + j}" for j in range(second + 1)), "leave 11"]
+        self.assertEqual(seen, [*rows, "after rows", "leave 0", "left rows false",
+                                *rows, "leave 0", "left rows true"])
+        # The fault drops all the same values, but in the wrong order.
+        wrong = trace(plant.early_row_drop(source))
+        self.assertCountEqual(wrong, [header, *seen])
+        self.assertNotEqual(wrong, [header, *seen])
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_compound_assignment_selects_the_place_once_in_the_right_order(self):

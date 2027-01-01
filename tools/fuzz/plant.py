@@ -144,6 +144,11 @@ def skipped_backwards(text):
     return text.replace("let missed = short.nth_back(", "let missed = short.clone().nth_back(")
 
 
+def early_row_drop(text):
+    """On a labeled continue, release the row before its last cell."""
+    return text.replace("if i == 0 { continue 'rows; }", "if i == 0 { drop(_row_mark); continue 'rows; }")
+
+
 def early_place(text):
     """Choose the destination before evaluating the RHS even for two primitive integers."""
     return text.replace("row[at] += { at = end; change };", "row[at] += { at = end; &change };")
@@ -214,6 +219,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "lost_resume_write": ("async", lost_resume_write), "early_release": ("async", early_release),
           "forgotten_guard": ("guards", forgotten_guard),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),
+          "early_row_drop": ("loopdrops", early_row_drop),
           "early_place": ("places", early_place), "late_generic_place": ("places", late_generic_place),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),
           "missing_drop": ("drop", missing_drop), "swapped_scrutinees": ("patterns", swapped_scrutinees),

@@ -1,7 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
-"""The groups `drop`, `cleanup`, `async`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
+"""The groups `drop`, `cleanup`, `async`, `loopdrops`, `order`, `places`, `consts` and `collections` of generate.py: what a program prints while values are dropped,
 in which order operands are evaluated, what constants and statics hold, and what the standard collections do."""
 
 
@@ -119,6 +119,36 @@ class Effects:
                 "        drop(task);",
                 '        println!("stopped {} {} {:?}", polls, state, answer);',
                 "    }", "}"]
+
+    def loop_drops(self):
+        # Leave at least one cell and one row unvisited so jumping to the
+        # wrong loop is visible even when it drops the same locals.
+        first, second = self.loop_rng.sample(range(3), 2)
+        self.reg("loopdrops", [
+            "struct LoopMark(u8);",
+            'impl Drop for LoopMark { fn drop(&mut self) { println!("leave {}", self.0); } }',
+            "#[inline(never)]",
+            "fn leave_rows(first: u8, second: u8, early: bool) {",
+            "    let _root = LoopMark(0);",
+            "    'rows: for i in 0u8..3 {",
+            '        println!("enter row {}", i);',
+            "        let _row_mark = LoopMark(10 + i);",
+            "        let at = if i == 0 { first } else { second };",
+            "        for j in 0u8..4 {",
+            "            let _cell = LoopMark(20 + 4 * i + j);",
+            "            if j != at { continue; }",
+            "            if i == 0 { continue 'rows; }",
+            "            if early { return; }",
+            "            break 'rows;",
+            "        }",
+            "    }",
+            '    println!("after rows");',
+            "}",
+        ])
+        return [f'println!("turns {first} {second}");',
+                "for early in [false, true] {",
+                f"    leave_rows({first}, {second}, early);",
+                '    println!("left rows {}", early);', "}"]
 
     def places(self, scope, ty):
         # Only the first += has two known primitive operands. With a reference
