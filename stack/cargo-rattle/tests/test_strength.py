@@ -433,11 +433,14 @@ pub fn f(x: u32) -> u8
 
     def test_an_empty_collection_needs_no_element(self):
         types = cargo_rattle._StTypes({}, [], {"ZERO": [0]})
-        for kind in ("Vec<[u8; 65]>", "[[u8; 65]]", "[[u8; 65]; 0]", "[[u8; 65]; ZERO]"):
+        for kind in ("Vec<[u8; 65]>", "[[u8; 65]]", "[[u8; 65]; 0]", "[[u8; 65]; ZERO]",
+                     "Vec<[[u8; 65]; 1]>", "[[[u8; 65]; 1]; 0]"):
             with self.subTest(kind=kind):
                 self.assertEqual(types.values(kind), [[]])
                 self.assertEqual(types.facts("x", kind, []), [("x", "[]")])
-        for kind in ("[[u8; 65]; 1]", "[[u8; 65]; UNKNOWN]", "[u8; 65]"):
+        self.assertEqual(types.code("Vec<[u8; 65]>", []), "Vec::new()")
+        self.assertEqual(types.values("[u8; 64]")[0], [0] * 64)
+        for kind in ("[[u8; 65]; 1]", "[[u8; 65]; UNKNOWN]", "[u8; 65]", "[[[u8; 65]; 1]; 1]"):
             with self.subTest(kind=kind), self.assertRaises(cargo_rattle._StNoValues):
                 types.values(kind)
         self.assertEqual(types.values("Vec<u8>", depth=3), [[]])
@@ -1412,19 +1415,32 @@ pub fn constant(x: Vec<[u8; 65]>) -> u8
 pub fn mutable(x: &mut [[u8; 65]]) -> u8
     ensures { ⊤ }
 { 0 }
+
+#[total]
+pub fn kept(x: &mut [[u8; 65]])
+    requires { length x.old ≡ 0 }
+    ensures { length x.new ≡ length x.old }
+{ }
+
+#[total]
+pub fn nonempty_mut(x: &mut [[u8; 65]])
+    requires { length x.old ≡ 1 }
+    ensures { x.new ≡ x.old }
+{ }
 """)
         found = {row["function"]: row for row in rows}
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 9)
         for name in ("vector", "slice", "array", "mutable"):
             self.assertEqual(found[name]["verdict"], "loose", found[name])
             self.assertEqual(found[name]["witness"]["inputs"], "x = []")
         witness = found["mutable"]["witness"]
         self.assertEqual({witness["first"], witness["second"]},
                          {"result = 0, x becomes []", "result = 1, x becomes []"})
-        for name in ("one", "nonempty"):
+        for name in ("one", "nonempty", "nonempty_mut"):
             self.assertEqual(found[name]["verdict"], "open", found[name])
             self.assertIsNone(found[name]["witness"])
-        self.assertEqual(found["constant"]["verdict"], "fixed", found)
+        for name in ("constant", "kept"):
+            self.assertEqual(found[name]["verdict"], "fixed", found[name])
 
     def test_an_array_too_long_to_sample_does_not_hide_the_other_arm(self):
         rows = self.verdicts("""#![targets("x86_64-linux")]
