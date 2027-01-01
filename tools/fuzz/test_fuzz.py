@@ -143,6 +143,14 @@ class Generate(unittest.TestCase):
             self.assertEqual(generate.generate(seed, []), generate.generate(seed, []))
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_the_refcell_borrow_ends_before_take(self):
+        source = generate.generate(6, ["dyn"])
+        with tempfile.TemporaryDirectory() as work:
+            result = plant.rustc_run(work, source, "rustc")
+        self.assertEqual(result.status, 0, result.err)
+        self.assertRegex(result.out, rb"(?m)^r[0-9]+ 3 true xyz$")
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_a_partial_tuple_drops_only_the_live_values_in_cleanup_order(self):
         def trace(source):
             with tempfile.TemporaryDirectory() as work:

@@ -142,7 +142,8 @@ class Traits:
                 f"let w: Weak<RefCell<u32>>; {{ let strong = Rc::new(RefCell::new({a})); w = Rc::downgrade(&strong); println!(\"r{tag} {{:?}}\", w.upgrade().map(|r| *r.borrow())); }} "
                 f"println!(\"r{tag} {{:?}} {{}}\", w.upgrade().map(|r| *r.borrow()), w.strong_count());",
                 f"let c = std::cell::Cell::new({a}); let d = &c; d.set(d.get().wrapping_add({b})); let old = c.replace(5); println!(\"r{tag} {{}} {{}} {{}}\", old, c.get(), c.take());",
-                f"let r = RefCell::new(String::from(\"x\")); {{ let mut m = r.borrow_mut(); m.push_str(\"yz\"); }} let n = r.borrow().len(); println!(\"r{tag} {{}} {{:?}} {{}}\", n, r.try_borrow_mut().is_ok(), r.take());",
+                f"let r = RefCell::new(String::from(\"x\")); {{ let mut m = r.borrow_mut(); m.push_str(\"yz\"); }} let n = r.borrow().len(); "
+                f"let free = r.try_borrow_mut().is_ok(); println!(\"r{tag} {{}} {{:?}} {{}}\", n, free, r.take());",
                 f"let rc = Rc::new({a}); let rc2 = rc.clone(); println!(\"r{tag} {{}} {{}} {{}}\", Rc::ptr_eq(&rc, &rc2), Rc::strong_count(&rc), Rc::try_unwrap(rc).is_err());",
                 f"let mut rc = Rc::new({a}); {{ let m = Rc::make_mut(&mut rc); *m = m.wrapping_add(1); }} let rc2 = rc.clone(); {{ let m = Rc::make_mut(&mut rc); *m = m.wrapping_add(10); }} println!(\"r{tag} {{}} {{}}\", rc, rc2);"]
             return [f"{{ {rng.choice(options)} }}"]
