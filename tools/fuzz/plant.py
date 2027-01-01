@@ -134,6 +134,20 @@ def forgotten_guard(text):
     return text.replace("*log = *log * 10 + arm;", "*log = arm;")
 
 
+def missed_guard_drop(text):
+    """Return from a guard without dropping its local."""
+    return text.replace("if mode == 0 { return candidate.0; }",
+                        "if mode == 0 { std::mem::forget(_probe); return candidate.0; }")
+
+
+def borrowed_fallback(text):
+    """After a failed guard, leave the fallback binding in the tuple until after the match."""
+    for pattern in ("(fallback, _)", "(_, fallback)"):
+        arm = pattern + ' => { println!("arm fallback"); fallback.0 }'
+        text = text.replace(arm, arm.replace("fallback", "ref fallback", 1))
+    return text
+
+
 def repeated_endpoint(text):
     """The two directions both yield the last item of an inclusive range."""
     return text.replace("let center = ends.next_back();", "let center = ends.clone().next_back();")
@@ -213,6 +227,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "leaked_operand": ("cleanup", leaked_operand), "reversed_operands": ("cleanup", reversed_operands),
           "lost_resume_write": ("async", lost_resume_write), "early_release": ("async", early_release),
           "forgotten_guard": ("guards", forgotten_guard),
+          "missed_guard_drop": ("guarddrops", missed_guard_drop), "borrowed_fallback": ("guarddrops", borrowed_fallback),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),
           "early_place": ("places", early_place), "late_generic_place": ("places", late_generic_place),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),

@@ -120,6 +120,7 @@ class Generate(unittest.TestCase):
               "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
               "ends": ("let center = ends.next_back()", "ends.nth_back(", "short.nth_back("),
               "guards": ("fn try_arm(", "if try_arm(&mut log", "(3, s)"),
+              "guarddrops": ("struct ArmDrop", "if mode == 0 { return candidate.0; }", "fallback.0"),
               "places": ("struct Slots", "std::ops::IndexMut<usize>", "add_at<T: std::ops::AddAssign<T>>")}
 
     def test_every_group_is_tested_and_a_group_alone_makes_its_constructs(self):
@@ -213,6 +214,31 @@ class Generate(unittest.TestCase):
         self.assertEqual(one[:2], ["1", first])
         self.assertEqual(two, ["2", first + second, one[2]])
         self.assertEqual(three, ["3", first + second, one[2]])
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_only_the_winning_arm_moves_a_field_after_the_guard(self):
+        def trace(text):
+            with tempfile.TemporaryDirectory() as work:
+                got = plant.rustc_run(work, text, "rustc")
+            self.assertEqual(got.status, 0)
+            return [line[4:] for line in got.out.decode().splitlines() if line.startswith("arm ")]
+
+        # Try each field first. A return inside the guard still drops the
+        # tuple in field order, even when the guard inspected the second field.
+        programs = [generate.generate(s, ["guarddrops"]) for s in range(60)]
+        for pattern, first, other in [("(candidate, _)", 1, 2), ("(_, candidate)", 2, 1)]:
+            source = next(p for p in programs if pattern + " if {" in p)
+            tried = f"try {first}"
+            leave = ["start 0", tried, "drop 3", "drop 1", "drop 2", "drop 0", f"got {first}"]
+            accept = ["start 1", tried, "drop 3", "accept", f"drop {first}", "done", f"drop {other}", "drop 0", f"got {first}"]
+            reject = ["start 2", tried, "drop 3", "fallback"]
+            end = ["drop 0", f"got {other}"]
+            moved = reject + [f"drop {other}", "done", f"drop {first}"] + end
+            borrowed = reject + ["done", "drop 1", "drop 2"] + end
+            self.assertEqual(trace(source), leave + accept + moved)
+            self.assertEqual(trace(plant.borrowed_fallback(source)), leave + accept + borrowed)
+            missed = [event for event in leave if event != "drop 3"]
+            self.assertEqual(trace(plant.missed_guard_drop(source)), missed + accept + moved)
 
     def test_the_arguments_of_a_call_hide_no_name_of_the_state(self):
         # Seed 1760 passed a struct as `a4`, which hid the array `a4` that the next statement indexed (rustc: E0608).

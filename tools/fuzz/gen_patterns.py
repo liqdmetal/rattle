@@ -36,6 +36,35 @@ class Patterns:
                 '        println!("guard {} {} <{}>", winner, log, kept);',
                 "    }", "}"]
 
+    def guard_drops(self):
+        # Returning from the guard leaves both fields in the tuple. Otherwise
+        # the winning arm drops its binding before the statement after match.
+        first, other = self.guarddrops_rng.sample(["({}, _)", "(_, {})"], 2)
+        self.reg("guarddrops", [
+            "struct ArmDrop(u8);",
+            'impl Drop for ArmDrop { fn drop(&mut self) { println!("arm drop {}", self.0); } }',
+            "#[inline(never)]",
+            "fn guarded_drop(mode: u8) -> u8 {",
+            "    let _root = ArmDrop(0);",
+            "    let pair = (ArmDrop(1), ArmDrop(2));",
+            "    let answer = match pair {",
+            "        " + first.format("candidate") + " if {",
+            "            let _probe = ArmDrop(3);",
+            '            println!("arm try {}", candidate.0);',
+            "            if mode == 0 { return candidate.0; }",
+            "            mode == 1",
+            '        } => { println!("arm accept"); candidate.0 }',
+            "        " + other.format("fallback") + ' => { println!("arm fallback"); fallback.0 }',
+            "    };",
+            '    println!("arm done");',
+            "    answer",
+            "}",
+        ])
+        return ["for mode in 0u8..3 {",
+                '    println!("arm start {}", mode);',
+                "    let answer = guarded_drop(mode);",
+                '    println!("arm got {}", answer);', "}"]
+
     def pat_type(self, depth, enums_below):
         rng = self.rng
         pick = rng.randrange(10 if depth > 0 else 4)
