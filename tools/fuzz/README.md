@@ -110,6 +110,7 @@ same list a seed gives the same program again. `generate.py` has the list, `FEAT
 | `async` | Poll a pinned future by hand. Cancel it before polling, at each suspension and finally let it finish. Compare writes through a borrow, the return value and the order in which a capture and a local are dropped. |
 | `ends` | Alternate `nth` and `nth_back` on inclusive ranges at both `i8` limits and across the Unicode surrogate gap. Read the last item from the back and check both ends after exhaustion and an overshoot. |
 | `guards` | Match an owned `String` with two guards that record which arms were tried. Let each arm win in turn. A rejected arm must keep the write but leave the string for the next arm. |
+| `alternatives` | Match a pair of owned strings with two overlapping alternatives in one arm. A false guard must try the other binding. Print the order of the attempts and which string moved, or both strings if neither guard passed. |
 
 The groups after `captures` draw separately: with these groups left out (`generate(seed, BASE_FEATURES)`) a seed
 makes the program that it made before they were added (`test_fuzz.py`, `BEFORE_THE_EDGE_GROUPS`). A program may end with any status from 0 to 127 (`process::exit`);
@@ -132,7 +133,8 @@ faults. It says nothing about how many faults a Rattle release has.
   threads and the outer tag of a nested `Option`. Two macro faults capture the caller's name or turn
   `b * (a + n)` into `b * a + n`. Two cleanup faults lose a temporary on early return or swap the
   destruction order of two operands. Two async faults drop a capture too soon or lose a write on resumption.
-  Two range faults repeat the last item or leave an iterator live after a reverse overshoot. A guard fault loses a write on fallthrough.
+  Two range faults repeat the last item or leave an iterator live after a reverse overshoot. Two guard faults lose a write on
+  fallthrough or skip the second alternative of an arm.
   Two assignment faults select a place too early or too late. The other nine faults narrow an `f64` initializer, capture a value late,
   omit a destructor, swap the operands of
   a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a

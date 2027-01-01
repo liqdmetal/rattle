@@ -134,6 +134,11 @@ def forgotten_guard(text):
     return text.replace("*log = *log * 10 + arm;", "*log = arm;")
 
 
+def skipped_alternative(text):
+    """A false guard jumps to the next arm without trying the second binding."""
+    return text.replace(" | (_, (s, n)) if try_binding", " if try_binding")
+
+
 def repeated_endpoint(text):
     """The two directions both yield the last item of an inclusive range."""
     return text.replace("let center = ends.next_back();", "let center = ends.clone().next_back();")
@@ -213,6 +218,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "leaked_operand": ("cleanup", leaked_operand), "reversed_operands": ("cleanup", reversed_operands),
           "lost_resume_write": ("async", lost_resume_write), "early_release": ("async", early_release),
           "forgotten_guard": ("guards", forgotten_guard),
+          "skipped_alternative": ("alternatives", skipped_alternative),
           "repeated_endpoint": ("ends", repeated_endpoint), "skipped_backwards": ("ends", skipped_backwards),
           "early_place": ("places", early_place), "late_generic_place": ("places", late_generic_place),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),

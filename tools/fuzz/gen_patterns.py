@@ -36,6 +36,25 @@ class Patterns:
                 '        println!("guard {} {} <{}>", winner, log, kept);',
                 "    }", "}"]
 
+    def guarded_alternatives(self):
+        # Both patterns match. A false guard must try the other binding before
+        # falling through, without moving either string out of the pair.
+        first, second = self.alternatives_rng.sample(range(1, 10), 2)
+        self.reg("alternatives", [
+            "fn try_binding(log: &mut u32, n: u32, wanted: u32) -> bool {",
+            "    *log = *log * 10 + n;",
+            "    n == wanted",
+            "}",
+        ])
+        return [f"for wanted in [{first}u32, {second}, 0] {{",
+                "    let mut log = 0u32;",
+                f'    let pair = ((String::from("left"), {first}u32), (String::from("right"), {second}u32));',
+                "    let (word, id) = match pair {",
+                "        ((s, n), _) | (_, (s, n)) if try_binding(&mut log, n, wanted) => (s, n),",
+                "        ((a, _), (b, _)) => (a + &b, 0),",
+                "    };",
+                '    println!("retry {} {} {} {}", wanted, log, id, word);', "}"]
+
     def pat_type(self, depth, enums_below):
         rng = self.rng
         pick = rng.randrange(10 if depth > 0 else 4)

@@ -120,6 +120,7 @@ class Generate(unittest.TestCase):
               "async": ("async fn advance", "std::future::poll_fn", ".as_mut().poll(&mut cx)"),
               "ends": ("let center = ends.next_back()", "ends.nth_back(", "short.nth_back("),
               "guards": ("fn try_arm(", "if try_arm(&mut log", "(3, s)"),
+              "alternatives": ("fn try_binding(", "((s, n), _) | (_, (s, n)) if try_binding", "a + &b"),
               "places": ("struct Slots", "std::ops::IndexMut<usize>", "add_at<T: std::ops::AddAssign<T>>")}
 
     def test_every_group_is_tested_and_a_group_alone_makes_its_constructs(self):
@@ -213,6 +214,25 @@ class Generate(unittest.TestCase):
         self.assertEqual(one[:2], ["1", first])
         self.assertEqual(two, ["2", first + second, one[2]])
         self.assertEqual(three, ["3", first + second, one[2]])
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
+    def test_a_false_guard_tries_the_next_binding_in_the_same_arm(self):
+        seed = next(s for s in range(100) if "alternatives" in generate.Generator(s).features)
+        source = generate.generate(seed, ["alternatives"])
+
+        def trace(program):
+            with tempfile.TemporaryDirectory() as work:
+                lines = plant.rustc_run(work, program, "rustc").out.decode().splitlines()
+            return [line for line in lines if line.startswith("retry ")]
+
+        lines = trace(source)
+        first, second, miss = [line.split()[1] for line in lines]
+        self.assertEqual(len({first, second, miss}), 3)
+        self.assertEqual(lines, [f"retry {first} {first} {first} left",
+                                 f"retry {second} {first}{second} {second} right",
+                                 f"retry 0 {first}{second} 0 leftright"])
+        self.assertEqual(trace(plant.skipped_alternative(source)),
+                         [lines[0], f"retry {second} {first} 0 leftright", f"retry 0 {first} 0 leftright"])
 
     def test_the_arguments_of_a_call_hide_no_name_of_the_state(self):
         # Seed 1760 passed a struct as `a4`, which hid the array `a4` that the next statement indexed (rustc: E0608).
