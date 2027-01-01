@@ -431,6 +431,18 @@ pub fn f(x: u32) -> u8
         with self.assertRaises(cargo_rattle._StNoValues):
             facts("x", "Result<Pair, u8>", ("Ok", self.types.values("Pair")[0]))
 
+    def test_an_empty_collection_needs_no_element(self):
+        types = cargo_rattle._StTypes({}, [], {"ZERO": [0]})
+        for kind in ("Vec<[u8; 65]>", "[[u8; 65]]", "[[u8; 65]; 0]", "[[u8; 65]; ZERO]"):
+            with self.subTest(kind=kind):
+                self.assertEqual(types.values(kind), [[]])
+                self.assertEqual(types.facts("x", kind, []), [("x", "[]")])
+        for kind in ("[[u8; 65]; 1]", "[[u8; 65]; UNKNOWN]", "[u8; 65]"):
+            with self.subTest(kind=kind), self.assertRaises(cargo_rattle._StNoValues):
+                types.values(kind)
+        self.assertEqual(types.values("Vec<u8>", depth=3), [[]])
+        self.assertIn([0], types.values("Vec<u8>"))
+
     def test_nested_arrays_and_array_slices(self):
         types = self.types
         self.assertEqual(cargo_rattle._st_bracket("[[i32; 2]; 3]"), ("[i32; 2]", "3"))
@@ -1359,6 +1371,59 @@ pub fn constant(x: Option<Amount>) -> u8
         self.assertEqual(found["present"]["verdict"], "open", found)
         self.assertIsNone(found["present"]["witness"])
         self.assertIn("Amount", found["present"]["why"])
+        self.assertEqual(found["constant"]["verdict"], "fixed", found)
+
+    def test_empty_inputs_when_an_element_is_too_long_to_sample(self):
+        rows = self.verdicts("""#![targets("x86_64-linux")]
+
+#[total]
+pub fn vector(x: Vec<[u8; 65]>) -> u8
+    ensures { ⊤ }
+{ 0 }
+
+#[total]
+pub fn slice(x: &[[u8; 65]]) -> u8
+    ensures { ⊤ }
+{ 0 }
+
+#[total]
+pub fn array(x: [[u8; 65]; 0]) -> u8
+    ensures { ⊤ }
+{ 0 }
+
+#[total]
+pub fn one(x: [[u8; 65]; 1]) -> u8
+    ensures { ⊤ }
+{ 0 }
+
+#[total]
+pub fn nonempty(x: &[[u8; 65]]) -> u8
+    requires { x.now ≢ [] }
+    ensures { ⊤ }
+{ 0 }
+
+#[total]
+pub fn constant(x: Vec<[u8; 65]>) -> u8
+    requires { x ≡ [] }
+    ensures { result ≡ 7 }
+{ 7 }
+
+#[total]
+pub fn mutable(x: &mut [[u8; 65]]) -> u8
+    ensures { ⊤ }
+{ 0 }
+""")
+        found = {row["function"]: row for row in rows}
+        self.assertEqual(len(rows), 7)
+        for name in ("vector", "slice", "array", "mutable"):
+            self.assertEqual(found[name]["verdict"], "loose", found[name])
+            self.assertEqual(found[name]["witness"]["inputs"], "x = []")
+        witness = found["mutable"]["witness"]
+        self.assertEqual({witness["first"], witness["second"]},
+                         {"result = 0, x becomes []", "result = 1, x becomes []"})
+        for name in ("one", "nonempty"):
+            self.assertEqual(found[name]["verdict"], "open", found[name])
+            self.assertIsNone(found[name]["witness"])
         self.assertEqual(found["constant"]["verdict"], "fixed", found)
 
     def test_an_array_too_long_to_sample_does_not_hide_the_other_arm(self):

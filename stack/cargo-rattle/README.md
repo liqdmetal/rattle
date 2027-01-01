@@ -754,6 +754,10 @@ The same choice applies when a payload is too large to sample. For example, the 
 arrays of up to 64 elements. For a result of type `Result<[u8; 65], bool>`, it can still try
 `Err(false)` and `Err(true)` and check whether both meet the contract for the same input.
 
+An empty vector, slice or zero-length array needs no element. For example, `strength` can try
+an empty `Vec<[u8; 65]>` even though it cannot build a 65-byte array. The compiler still checks
+that the empty input meets the function's preconditions.
+
 For an enum result, `strength` can try unit variants and variants with one or two fields, each an
 integer or a `bool`. For example, `Quote::Line(0, false)` and `Quote::Line(0, true)` can show that a
 contract leaves a flag open even when the amount is the same. It tries at most six values, starting

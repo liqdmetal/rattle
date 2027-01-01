@@ -17913,11 +17913,16 @@ class _StTypes:
             n = self.length(bracket[1])
             if n is None:
                 raise _StNoValues(kind)
+            if n == 0:
+                return [[]]
             each = self.values(bracket[0], depth + 1)
             return [[each[0]] * n, [each[1 % len(each)]] * n, [each[i % len(each)] for i in range(n)]]
         vec = re.match(r"^Vec\s*<(.+)>$", kind)
         if vec or (bracket and bracket[1] is None):
-            each = self.values(vec.group(1).strip() if vec else bracket[0], depth + 1)
+            try:
+                each = self.values(vec.group(1).strip() if vec else bracket[0], depth + 1)
+            except _StNoValues:
+                return [[]]  # An empty vector or slice needs no value of its element type.
             a, b = each[0], each[1 % len(each)]
             out = [[], [a], [b], [a, b], [b, a]]
             if len(self.numbers) > 1:  # what a clause names, as a list
